@@ -198,9 +198,9 @@ export function buildToday(chores, day, seasons, filter, meId, doneToday = 0, ma
   const dueToday = rows.filter(s => s.status === 'today' && fits(s)).sort(sortByUrgency);
   const asNeeded = rows.filter(s => s.status === 'asneeded').sort((a, b) => (b.nudge - a.nudge) || ((b.sinceDays ?? -1) - (a.sinceDays ?? -1)) || a.title.localeCompare(b.title));
   const rollover = rows.filter(s => s.status === 'rollover').sort((a, b) => (a.ticked - b.ticked) || a.title.localeCompare(b.title));
-  // Quick wins are short jobs coming up soon, not ones already done or skipped today.
+  // Quick wins are short jobs you could do early: not ones done or skipped today, and not fixed-day chores like bin night.
   const touchedToday = c => [c.last, c.skip].some(e => e && isoOfMs(e.at) === day);
-  const quick = rows.filter(s => s.status === 'soon' && (s.chore.effort || 0) <= 10 && !touchedToday(s.chore)).sort(sortByUrgency).slice(0, 4);
+  const quick = rows.filter(s => s.status === 'soon' && (s.chore.effort || 0) <= 10 && !touchedToday(s.chore) && s.chore.repeat.type !== 'fixed').sort(sortByUrgency).slice(0, 4);
   const next = overdue[0] || dueToday[0] || quick[0] || null;
   const total = doneToday + rows.filter(s => s.status === 'overdue' || s.status === 'today').length;
   return { next, overdue: overdue.filter(s => s !== next), dueToday: dueToday.filter(s => s !== next), quick: quick.filter(s => s !== next), rollover, asNeeded, total, done: doneToday, overdueCount: rows.filter(s => s.status === 'overdue').length };

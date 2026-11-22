@@ -42,6 +42,8 @@ assert.equal(E.rowsFromText('Chore,Frequency\nClean car seats,As needed')[0].asN
 let qw=since(2,{title:'Put washing on',effort:5}); qw={...qw,...E.doneChanges(qw,E.stateOf(qw,T,S),new Date(2026,10,19,9).getTime(),who,T).patch};
 assert.equal(E.stateOf(qw,T,S).status,'soon'); assert.equal(E.buildToday([qw],T,S,'all',null).quick.length,0); assert.equal(E.buildToday([qw],'2026-11-20',S,'all',null).next?.chore.title,'Put washing on'); assert.equal(E.buildToday([qw],T,S,'all',null).next,null);
 assert.equal(E.lastDoneText(qw,T),'Done today by Alex'); assert.equal(E.pastVerb('Put bins out'),'Done');
+// fixed-day chores never show early as quick wins
+assert.equal(E.stateOf(bins(),'2026-11-22',S).status,'soon'); assert.equal(E.buildToday([bins()],'2026-11-22',S,'all',null).next,null); assert.equal(E.buildToday([bins()],'2026-11-23',S,'all',null).next?.chore.id,'b');
 // streak
 const L=(day,kind='done')=>({day,kind}); assert.equal(E.streak([L(T),L('2026-11-18'),L('2026-11-17','skip'),L('2026-11-16')],T),3); assert.equal(E.streak([L('2026-11-18')],T),1); assert.equal(E.streak([L('2026-11-17')],T),0);
 // import
