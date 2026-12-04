@@ -2,7 +2,7 @@ import * as E from './engine.js';
 import * as D from './store.js';
 import { S } from './store.js';
 import { connect } from './backend.js';
-import { $, $$, esc, icon, toast, applyFontSize, reduced, softChime, sheetOpen, closeSheet, openSheet } from './ui.js';
+import { $, $$, esc, icon, toast, applyFontSize, reduced, softChime, sheetOpen, closeSheet, openSheet, pickFrom } from './ui.js';
 import { V, viewToday, viewRooms, viewAll, allRows, viewWeek, viewProgress, todayModel, ring } from './views.js';
 import { openChore, openAdd, snoozeSheet, bulk } from './sheets.js';
 import { viewSettings, wireSettings, viewTips, viewDeleted, viewPaused, openImport } from './pages.js';
@@ -66,14 +66,14 @@ function celebrate(card) {
   const r = card.getBoundingClientRect(), box = document.createElement('div'); box.className = 'spark'; box.style.cssText = `left:${r.right - 44}px;top:${r.top + r.height / 2}px`;
   box.innerHTML = '<i></i>'.repeat(8); document.body.append(box); setTimeout(() => box.remove(), 700);
 }
-function finish(id, card) {
+function finish(id, card, who) {
   if (busy.has(id)) return; busy.add(id);
   card?.classList.add('doing'); celebrate(card);
   setTimeout(() => {
     busy.delete(id); const before = todayModel();
-    const undo = D.markDone(id), after = todayModel();
+    const undo = who ? D.markDone(id, who) : D.markDone(id), after = todayModel();
     const c = D.chore(id);
-    toast(before.next && !after.next ? 'All clear. Lovely work!' : `${E.pastVerb(c.title)}!`, { label: 'Undo', run: undo });
+    toast(before.next && !after.next ? 'All clear. Lovely work!' : who && who.id !== S.meId ? `Done by ${who.name}` : `${E.pastVerb(c.title)}!`, { label: 'Undo', run: undo });
   }, reduced() ? 0 : 340);
 }
 
@@ -109,6 +109,10 @@ root.addEventListener('click', async e => {
 });
 root.addEventListener('input', e => { if (e.target.id === 'all-q') { V.search = e.target.value; $('.tbl').tBodies[0].outerHTML = allRows(E.today()); } });
 root.addEventListener('focusout', () => setTimeout(() => { if (dirty) render(); }, 50));
+function doneBy(id, card) {
+  const c = D.chore(id); if (!c) return;
+  pickFrom(`Who did ${E.stateOf(c, E.today(), D.seasons()).title}?`, S.people.map(p => ({ label: p.id === S.meId ? `${p.name} (me)` : p.name, value: p })), p => finish(id, card, { id: p.id, name: p.name }));
+}
 function toggleSel(id) { V.selected.has(id) ? V.selected.delete(id) : V.selected.add(id); render(); }
 
 // ---- Swipe and long-press ----
@@ -116,7 +120,11 @@ let suppressClick = false, g = null;
 root.addEventListener('pointerdown', e => {
   const card = e.target.closest('.chore'); if (!card || e.button) return;
   g = { card, inner: $('.chore-in', card), id: card.dataset.id, x: e.clientX, y: e.clientY, dx: 0, mode: null, onTick: !!e.target.closest('.tick') };
-  g.timer = setTimeout(() => { if (g && !g.mode && !g.onTick) { g.mode = 'hold'; navigator.vibrate?.(15); suppressClick = true; toggleSel(g.id); } }, 480);
+  g.timer = setTimeout(() => {
+    if (!g || g.mode || V.selected.size) return;
+    if (g.onTick) { if (!e.target.closest('[data-done]')) return; g.mode = 'holdtick'; navigator.vibrate?.(15); suppressClick = true; return; }
+    g.mode = 'hold'; navigator.vibrate?.(15); suppressClick = true; toggleSel(g.id);
+  }, 480);
 });
 addEventListener('pointermove', e => {
   if (!g || g.mode === 'hold') return;
@@ -130,6 +138,8 @@ addEventListener('pointermove', e => {
 function endGesture() {
   if (!g) return; clearTimeout(g.timer); const h = g; g = null;
   if (h.mode === 'hold') { setTimeout(() => { suppressClick = false; }, 60); return; }
+  // Holding a tick asks who did it. The list opens after the finger lifts, so the lift can't close it straight away.
+  if (h.mode === 'holdtick') { setTimeout(() => { suppressClick = false; doneBy(h.id, h.card); }, 120); return; }
   if (h.mode !== 'swipe') return;
   suppressClick = true; setTimeout(() => { suppressClick = false; }, 60);
   h.card.classList.remove('swiping'); h.inner.style.transform = '';

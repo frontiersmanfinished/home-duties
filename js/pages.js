@@ -101,7 +101,7 @@ const TIPS = [
   ['Every day chores', 'Chores that roll over sit quietly at the bottom of Today. Ticking is optional. If you leave one, it just comes back tomorrow, never goes overdue and doesn\'t touch your streak.'],
   ['As needed', 'For jobs with no schedule. They sit in the As needed list on Today, showing how long since each was last done, and are never overdue. Tap the tick when you do one. Turn on a gentle nudge to bring one to the top after a set number of days.'],
   ['Skipping', 'Not needed today? Open the chore and tap Skip. It keeps the last time it was really done and moves on to the next one, without breaking your streak.'],
-  ['Swipes and selecting', 'Swipe a chore right for Done, left for snooze or skip. Press and hold to select several, then move, reassign or delete them together.'],
+  ['Swipes and selecting', 'Swipe a chore right for Done, left for snooze or skip. Press and hold a chore to select several, then move, reassign or delete them together. Press and hold the tick to choose who did it.'],
   ['Rooms', 'Chores by room. The bar fills as a chore gets closer to due: green, then amber, then coral.'],
   ['All', 'Every chore in one flat table. Tap a column heading to sort, or search at the top. Slide sideways to see more columns.'],
   ['Week', 'Tap a day to see what lands on it. Below that are the bigger jobs coming in the next 3 months.'],
