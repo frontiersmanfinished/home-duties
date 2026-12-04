@@ -15,6 +15,7 @@ export function applyFontSize(v = local.get('font', 100)) { document.documentEle
 // ---- Sheets: layers that slide up. The Android back button closes the top one. ----
 const stack = [];
 export function openSheet(html, onClose) {
+  document.getElementById('toast')?.classList.remove('show');
   const el = document.createElement('div');
   el.className = 'sheet-wrap';
   el.innerHTML = `<div class="sheet-bg" data-close></div><section class="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div class="sheet-body">${html}</div></section>`;
