@@ -12,6 +12,56 @@ const DAY_CHIPS = [[1, 'Daily'], [3, '3 days'], [7, 'Weekly'], [14, 'Fortnightly
 const stepId = () => Math.random().toString(36).slice(2, 9);
 const undoToast = (msg, undo) => toast(msg, undo ? { label: 'Undo', run: undo } : null);
 
+const whenOptions = day => [['Today', day], ['Yesterday', E.addDays(day, -1)], ['2 days ago', E.addDays(day, -2)]];
+export function logMessage(who, day) {
+  const today = E.today(), whenTxt = day === today ? '' : day === E.addDays(today, -1) ? ' yesterday' : ` on ${E.shortDate(day)}`;
+  return who.id === S.meId ? `Logged as done${whenTxt}` : `Done by ${who.name}${whenTxt}`;
+}
+/** H51: who did it and when. Defaults to you and today, so one tap on Done still works. */
+export function logSheet(id, onDone) {
+  const c = D.chore(id); if (!c) return;
+  const day = E.today(), st = E.stateOf(c, day, D.seasons());
+  let who = D.me(), when = day;
+  const b = openSheet('');
+  const draw = () => {
+    const quick = whenOptions(day), picked = !quick.some(([, v]) => v === when);
+    b.innerHTML = `<h2>${esc(st.title)}</h2><div class="fld"><span>Who</span><div class="pills wrap">${S.people.map(p => `<button class="pill${p.id === who.id ? ' on' : ''}" data-lwho="${esc(p.id)}">${esc(p.id === S.meId ? `${p.name} (me)` : p.name)}</button>`).join('')}</div></div>
+    <div class="fld"><span>When</span><div class="pills wrap">${quick.map(([l, v]) => `<button class="pill${v === when ? ' on' : ''}" data-lwhen="${v}">${l}</button>`).join('')}<label class="pill date-pill${picked ? ' on' : ''}">${icon('calendar')} ${picked ? esc(E.shortDate(when)) : 'Pick a date'}<input type="date" id="l-date" max="${day}" value="${when}" aria-label="Pick a date"></label></div></div>
+    <button class="btn primary wide" id="l-done">${icon('check')} Done</button>`;
+  };
+  draw();
+  b.addEventListener('click', e => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.lwho) { const p = D.person(t.dataset.lwho); who = { id: p.id, name: p.name }; draw(); }
+    else if (t.dataset.lwhen) { when = t.dataset.lwhen; draw(); }
+    else if (t.id === 'l-done') { closeSheet(); onDone(who, when); }
+  });
+  b.addEventListener('change', e => { if (e.target.id === 'l-date' && e.target.value) { when = e.target.value > day ? day : e.target.value; draw(); } });
+}
+/** Change or remove a history entry. */
+export function entrySheet(entryId) {
+  const e = D.allLog().find(x => x.id === entryId); if (!e) return;
+  let who = e.by, day = e.day;
+  const today = E.today(), b = openSheet('');
+  const draw = () => {
+    b.innerHTML = `<h2>${esc(e.title)}</h2><p class="muted">${e.kind === 'skip' ? 'Skipped' : 'Done'} by ${esc(D.person(e.by)?.name || e.byName)} on ${esc(E.shortDate(e.day))}</p>
+    ${e.kind === 'skip' ? '' : `<div class="fld"><span>Who</span><div class="pills wrap">${S.people.map(p => `<button class="pill${p.id === who ? ' on' : ''}" data-ewho="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div></div>`}
+    <label class="fld"><span>Day</span><input type="date" id="e-day" max="${today}" value="${day}"></label>
+    <div class="row foot"><button class="btn ghost danger" id="e-del">${icon('trash-2')} Delete</button><button class="btn primary" id="e-save">Save</button></div>`;
+  };
+  draw();
+  b.addEventListener('click', ev => {
+    const t = ev.target.closest('button'); if (!t) return;
+    if (t.dataset.ewho) { who = t.dataset.ewho; draw(); }
+    else if (t.id === 'e-save') {
+      const f = {}; if (day !== e.day) f.day = day;
+      if (who !== e.by) { const p = D.person(who); f.by = p.id; f.byName = p.name; }
+      closeSheet(); if (Object.keys(f).length) { D.editEntry(entryId, f); toast('History updated'); }
+    } else if (t.id === 'e-del') confirmBox('Delete this entry?', 'The chore\'s last done and next due will be worked out again from what\'s left.', 'Delete', () => { closeSheet(); undoToast('Entry deleted', D.deleteEntry(entryId)); });
+  });
+  b.addEventListener('change', ev => { if (ev.target.id === 'e-day' && ev.target.value) day = ev.target.value > today ? today : ev.target.value; });
+}
+
 export function snoozeSheet(id) {
   const c = D.chore(id), day = E.today(), st = E.stateOf(c, day, D.seasons());
   const opts = [['Tomorrow', 1], ['In 2 days', 2], ['In a week', 7]];
@@ -31,7 +81,7 @@ function formHtml(c, draft) {
   const dueLabel = st.due ? `${E.dueText(st, day)} (${E.shortDate(st.due)})` : 'Not set';
   return `<div class="f-head"><button type="button" class="tile-btn" data-act="icons" aria-label="Choose icon">${tile(c)}</button><input class="f-title" data-f="title" value="${esc(c.title)}" placeholder="Chore name" aria-label="Chore name"><button class="x" data-close aria-label="Close">${icon('x')}</button></div>
   <div id="f-icons"></div>
-  ${draft ? '' : `<p class="muted f-sub">${esc(E.lastDoneText(c, day))} · ${esc(E.dueText(st, day))}</p><div class="row acts">${st.status === 'rollover' ? `<button class="btn primary" data-act="roll">${icon('check')} ${st.ticked ? 'Untick' : 'Tick for today'}</button>` : `<button class="btn primary" data-act="done">${icon('check')} Done</button>`}${st.status === 'rollover' ? '' : `${c.repeat.type === 'asneeded' ? '' : `${c.repeat.type !== 'none' ? `<button class="btn ghost" data-act="skip">${icon('skip-forward')} Skip</button>` : ''}<button class="btn ghost" data-act="later">${icon('alarm-clock')} Later</button>`}<button class="btn ghost" data-act="doneby">Done by…</button>`}</div>`}
+  ${draft ? '' : `<p class="muted f-sub">${esc(E.lastDoneText(c, day))} · ${esc(E.dueText(st, day))}</p><div class="row acts">${st.status === 'rollover' ? `<button class="btn primary" data-act="roll">${icon('check')} ${st.ticked ? 'Untick' : 'Tick for today'}</button>` : `<button class="btn primary" data-act="done">${icon('check')} Done</button>`}${st.status === 'rollover' ? '' : `${c.repeat.type === 'asneeded' ? '' : `${c.repeat.type !== 'none' ? `<button class="btn ghost" data-act="skip">${icon('skip-forward')} Skip</button>` : ''}<button class="btn ghost" data-act="later">${icon('alarm-clock')} Later</button>`}<button class="btn ghost" data-act="when">When?</button>`}</div>`}
   <label class="fld"><span>Room</span><select data-f="roomId">${S.rooms.map(r => `<option value="${esc(r.id)}" ${r.id === c.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
   <div class="fld"><span>Who</span><div class="pills wrap">${chip('who', 'anyone', anyone, 'Anyone')}${S.people.map(p => chip('who', p.id, who.includes(p.id), p.name)).join('')}</div></div>
   <div class="fld"><span>Repeat</span><div class="seg">${[['none', 'No repeat'], ['since', 'After last done'], ['fixed', 'Fixed day'], ['asneeded', 'As needed']].map(([v, l]) => `<button type="button" class="${R.type === v ? 'on' : ''}" data-rtype="${v}">${l}</button>`).join('')}</div></div>
@@ -42,14 +92,14 @@ function formHtml(c, draft) {
     ${sw('holidayShift', c.holidayShift, 'Move a day later for Christmas and New Year\'s Day')}
     <div class="box"><span class="lbl">One-off date changes</span>${Object.entries(c.shifts || {}).map(([a, b]) => `<div class="row in"><span>${esc(E.shortDate(a))} → ${esc(E.shortDate(b))}</span><button class="x" data-unshift="${a}" aria-label="Remove">${icon('x')}</button></div>`).join('')}<div class="row in"><input type="date" id="sh-from" aria-label="Usual date"><span>→</span><input type="date" id="sh-to" aria-label="New date"><button class="btn ghost" data-act="shift">Add</button></div></div></div>` : ''}
   ${R.type === 'asneeded' ? '' : `<div class="fld"><span>Due: ${esc(dueLabel)}</span><div class="pills wrap">${[['Today', 0], ['Tomorrow', 1], ['+2 days', 2], ['1 week', 7]].map(([l, n]) => chip('due', n, false, l)).join('')}${c.dueDate ? chip('due', 'clear', false, 'Clear') : ''}</div><input id="f-due" placeholder="Or type +2d, +3w, +1m or 24/12" aria-label="Due date"></div>`}
-  <div class="fld"><span>Effort</span><div class="pills wrap">${[...new Set([...D.efforts(), ...(c.effort ? [c.effort] : [])])].sort((a, b) => a - b).map(m => chip('eff', m, c.effort === m, m >= 60 && D.efforts().at(-1) === m ? `${m}+ min` : `${m} min`)).join('')}</div></div>
+  <div class="fld"><span>Effort</span><div class="pills wrap">${[...new Set([...D.efforts(), ...(c.effort ? [c.effort] : [])])].sort((a, b) => a - b).map(m => chip('eff', m, c.effort === m, D.efforts().at(-1) === m ? `${m}+ min` : `${m} min`)).join('')}</div></div>
   ${R.type === 'asneeded' ? '' : sw('rollsOver', c.rollsOver, 'Rolls over', 'Shows as a reminder and never goes overdue.')}
   ${sw('notify', c.notify, 'Notify me', 'Starts working with the Android app (next build).')}
   ${sw('calendar', c.calendar, 'Show in calendar', 'Starts working with the Android app (next build).')}
   <details class="fold" ${c.months || c.seasonal ? 'open' : ''}><summary>Seasons</summary><div class="fld"><span>Active months</span><div class="pills wrap">${E.MONTHS.map((m, i) => chip('mon', i + 1, !c.months || c.months.includes(i + 1), m)).join('')}</div></div>${sw('hasSeasonal', !!c.seasonal, 'Change with the season')}${c.seasonal ? seasons.map(s => { const r = c.seasonal[s.id] || {}; return `<div class="row in"><b class="grow">${esc(s.name)}</b><span>every</span><input type="number" min="1" inputmode="numeric" data-season="${esc(s.id)}" value="${r.days || ''}" placeholder="${R.days}" ${r.paused ? 'disabled' : ''} aria-label="${esc(s.name)} days"><label class="mini"><input type="checkbox" data-spause="${esc(s.id)}" ${r.paused ? 'checked' : ''}> Paused</label></div>`; }).join('') : ''}</details>
   <div class="fld"><span>Checklist steps</span>${(c.steps || []).map(s => `<div class="step"><input type="checkbox" data-stepdone="${s.id}" ${(c.stepsDone || []).includes(s.id) ? 'checked' : ''} aria-label="Done"><input data-step="${s.id}" value="${esc(s.text)}" aria-label="Step"><button class="x" data-unstep="${s.id}" aria-label="Remove step">${icon('x')}</button></div>`).join('')}<div class="row in"><input id="new-step" placeholder="Add a step"><button class="btn ghost" data-act="step">Add</button></div></div>
   <label class="fld"><span>Notes</span><textarea rows="2" data-f="notes">${esc(c.notes)}</textarea></label>
-  ${draft ? `<button class="btn primary wide sticky" data-act="create">Add chore</button>` : `<div class="fld"><span>History</span><ul class="log">${hist.map(e => `<li><div><b>${e.kind === 'skip' ? 'Skipped' : 'Done'} by ${esc(D.person(e.by)?.name || e.byName)}</b><small>${esc(E.shortDate(e.day))}</small></div></li>`).join('') || '<li class="muted">No history yet.</li>'}</ul></div>
+  ${draft ? `<button class="btn primary wide sticky" data-act="create">Add chore</button>` : `<div class="fld"><span>History</span><ul class="log">${hist.map(e => `<li><button class="entry" data-entry="${esc(e.id)}"><b>${e.kind === 'skip' ? 'Skipped' : 'Done'} by ${esc(D.person(e.by)?.name || e.byName)}</b><small>${esc(E.shortDate(e.day))}</small></button></li>`).join('') || '<li class="muted">No history yet.</li>'}</ul></div>
   <div class="row foot"><button class="btn ghost" data-act="preset">${icon('copy')} Save as preset</button><button class="btn ghost" data-act="pause">${icon(c.paused ? 'play' : 'pause')} ${c.paused ? 'Resume' : 'Pause'}</button><button class="btn ghost danger" data-act="delete">${icon('trash-2')} Delete</button></div>`}`;
 }
 
@@ -101,6 +151,7 @@ export function openChore(id, draft = null) {
     else if (d.mon) { const m = +d.mon, cur = model.months ? [...model.months] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], next = cur.includes(m) ? cur.filter(x => x !== m) : [...cur, m].sort((a, c) => a - c); set({ months: next.length === 12 ? null : next }); }
     else if (d.unstep) set({ steps: model.steps.filter(s => s.id !== d.unstep) });
     else if (d.unshift) { const s = { ...model.shifts }; delete s[d.unshift]; set({ shifts: s }); }
+    else if (d.entry) entrySheet(d.entry);
     else if (d.act) action(d.act);
   });
   function action(a) {
@@ -112,7 +163,7 @@ export function openChore(id, draft = null) {
     else if (a === 'roll') { closeSheet(); D.tickRollover(id); }
     else if (a === 'skip') { closeSheet(); undoToast('Skipped this time', D.skipChore(id)); }
     else if (a === 'later') snoozeSheet(id);
-    else if (a === 'doneby') pickFrom('Who did it?', S.people.map(p => ({ label: p.name, value: p })), p => { closeSheet(); undoToast(`Done by ${p.name}`, D.markDone(id, { id: p.id, name: p.name })); });
+    else if (a === 'when') { closeSheet(); setTimeout(() => logSheet(id, (who, day) => undoToast(logMessage(who, day), D.markDone(id, who, day))), 30); }
     else if (a === 'preset') { D.savePreset(model); toast('Saved as a preset'); }
     else if (a === 'pause') { set({ paused: !model.paused }); toast(model.paused ? 'Paused' : 'Resumed'); }
     else if (a === 'delete') confirmBox('Delete this chore?', 'It stays in Recently deleted for 30 days.', 'Delete', () => { closeSheet(); D.removeChores([id]); toast('Moved to Recently deleted', { label: 'Undo', run: () => D.restoreChore(id) }); });

@@ -60,7 +60,7 @@ function listenAll() {
   col('chores', 'chores'); col('people', 'people', (a, b) => a.name.localeCompare(b.name));
   col('rooms', 'rooms', (a, b) => (a.order ?? 99) - (b.order ?? 99)); col('presets', 'presets', (a, b) => a.title.localeCompare(b.title));
   listeners.push(api.listen('completions', (rows, m) => { S.log = rows.sort((a, b) => b.at - a.at); seen('completions', m); }, denied, Date.now() - HISTORY_DAYS * E.DAY_MS));
-  listeners.push(api.listenDoc('config', 'main', (d, m) => { S.config = d || {}; if (!m.fromCache) S.synced.config = true; notify(); }, denied));
+  listeners.push(api.listenDoc('config', 'main', (d, m) => { S.config = d || {}; if (!m.fromCache) S.synced.config = true; afterSync(); notify(); }, denied));
 }
 function afterSync() {
   const ops = [];
@@ -76,6 +76,13 @@ function afterSync() {
     S.seededRooms = true;
     DEFAULT_ROOMS.forEach(([name, icon], i) => ops.push({ type: 'set', col: 'rooms', id: `r-${E.slug(name)}`, data: { name, icon, color: ROOM_COLOURS[i % ROOM_COLOURS.length], order: i } }));
   }
+  // H16: once per household, add the 1-minute level and round older estimates to the nearest level.
+  if (S.synced.chores && S.synced.config && (S.config.effortsVersion || 0) < 2 && !S.migratedEfforts) {
+    S.migratedEfforts = true;
+    const levels = [...new Set([...(S.config.efforts || E.DEFAULT_EFFORTS), 1])].sort((a, b) => a - b);
+    ops.push({ type: 'set', col: 'config', id: 'main', data: { efforts: levels, effortsVersion: 2 }, merge: true });
+    S.chores.filter(c => c.effort && !levels.includes(c.effort)).forEach(c => ops.push({ type: 'update', col: 'chores', id: c.id, data: { effort: E.roundEffort(c.effort, levels) } }));
+  }
   if (S.synced.chores && !purged) {
     purged = true; const cut = Date.now() - 30 * E.DAY_MS;
     S.chores.filter(c => c.deletedAt && c.deletedAt < cut).forEach(c => ops.push({ type: 'delete', col: 'chores', id: c.id }));
@@ -89,12 +96,33 @@ export const patchChore = (id, fields) => write([{ type: 'update', col: 'chores'
 export const patchMany = (ids, fields) => write(ids.map(id => ({ type: 'update', col: 'chores', id, data: clean({ ...fields, updatedAt: Date.now() }) })));
 export const chore = id => S.chores.find(c => c.id === id);
 
-function record(c, kind, who) {
-  const day = E.today(), st = E.stateOf(c, day, seasons()), { patch, undo, log } = E.doneChanges(c, st, Date.now(), who, day, kind), logId = uid();
+function record(c, kind, who, whenDay) {
+  const day = E.today(), when = whenDay && whenDay < day ? whenDay : day, st = E.stateOf(c, day, seasons());
+  const { patch, undo, log } = E.doneChanges(c, st, E.atForDay(when), who, day, kind, when), logId = uid();
   write([{ type: 'set', col: 'completions', id: logId, data: clean(log) }, { type: 'update', col: 'chores', id: c.id, data: clean({ ...patch, updatedAt: Date.now() }) }]);
   return () => write([{ type: 'delete', col: 'completions', id: logId }, { type: 'update', col: 'chores', id: c.id, data: clean({ ...undo, updatedAt: Date.now() }) }]);
 }
-export const markDone = (id, who = me()) => record(chore(id), 'done', who);
+export const markDone = (id, who = me(), whenDay) => record(chore(id), 'done', who, whenDay);
+const oldestLoaded = () => (S.olderLog.length ? 0 : Date.now() - HISTORY_DAYS * E.DAY_MS);
+/** Edit a history entry's person or day, then rebuild its chore's last done and next due. */
+export function editEntry(id, fields) {
+  const e = allLog().find(x => x.id === id); if (!e) return;
+  const next = { ...e, ...fields };
+  if (fields.day) next.at = E.atForDay(fields.day);
+  const c = chore(e.choreId);
+  if (c && c.repeat.type === 'fixed' && fields.day) next.covers = E.occOnOrBefore(c, fields.day) || e.covers || null;
+  const entries = allLog().map(x => x.id === id ? next : x), ops = [{ type: 'set', col: 'completions', id, data: clean(noId(next)) }];
+  if (c) ops.push({ type: 'update', col: 'chores', id: c.id, data: clean({ ...E.rebuildFromLog(c, entries, oldestLoaded()), updatedAt: Date.now() }) });
+  write(ops);
+}
+export function deleteEntry(id) {
+  const e = allLog().find(x => x.id === id); if (!e) return;
+  const c = chore(e.choreId), entries = allLog().filter(x => x.id !== id), ops = [{ type: 'delete', col: 'completions', id }];
+  if (c) ops.push({ type: 'update', col: 'chores', id: c.id, data: clean({ ...E.rebuildFromLog(c, entries, oldestLoaded()), updatedAt: Date.now() }) });
+  write(ops);
+  S.olderLog = S.olderLog.filter(x => x.id !== id);
+  return () => { const r = [{ type: 'set', col: 'completions', id, data: clean(noId(e)) }]; if (c) r.push({ type: 'update', col: 'chores', id: c.id, data: clean({ ...E.rebuildFromLog(c, [...entries, e], oldestLoaded()), updatedAt: Date.now() }) }); write(r); };
+}
 export const skipChore = id => record(chore(id), 'skip', me());
 export function tickRollover(id) {
   const c = chore(id), day = E.today(), st = E.stateOf(c, day, seasons());
@@ -140,7 +168,8 @@ export function previewImport(text) {
   if (parsed && !starter) return { error: 'That isn\'t a Home Duties file.' };
   const rows = starter ? starter.chores : E.rowsFromText(t);
   const existing = new Set(S.chores.map(c => c.title.toLowerCase())), ids = new Set(S.chores.map(c => c.id));
-  const chores = E.choresFromRows(rows, day).map(c => ({ ...c, assignees: ['anyone'] }));
+  const levels = [...new Set([...(starter?.efforts || efforts()), 1])].sort((x, y) => x - y);
+  const chores = E.choresFromRows(rows, day, levels).map(c => ({ ...c, assignees: ['anyone'] }));
   const roomNames = new Map(); rows.forEach(r => { if (r.area) roomNames.set(`r-${E.slug(r.area)}`, r.area); });
   return { kind: starter ? 'starter' : 'rows', starter, chores, roomNames, items: chores.map(c => ({ title: E.displayTitle(c, E.stateOf(c, day, starter?.seasons || seasons()).occ), room: roomNames.get(c.roomId) || '', isNew: !ids.has(c.id) && !existing.has(c.title.toLowerCase()), chore: c })) };
 }
@@ -160,7 +189,7 @@ export function applyImport(p) {
     ops.push({ type: 'set', col: 'chores', id: c.id, data: clean({ ...noId(c), createdAt: now, updatedAt: now }) });
     if (p.kind === 'starter') ops.push({ type: 'set', col: 'presets', id: `p-${c.id}`, data: clean({ title: c.title, roomId: rid, effort: c.effort, repeat: c.repeat, icon: c.icon, steps: [], rollsOver: c.rollsOver }) });
   });
-  if (p.starter?.seasons) ops.push({ type: 'set', col: 'config', id: 'main', data: { seasons: p.starter.seasons, efforts: p.starter.efforts || E.DEFAULT_EFFORTS }, merge: true });
+  if (p.starter?.seasons) ops.push({ type: 'set', col: 'config', id: 'main', data: { seasons: p.starter.seasons, efforts: [...new Set([...(p.starter.efforts || E.DEFAULT_EFFORTS), 1])].sort((x, y) => x - y), effortsVersion: 2 }, merge: true });
   write(ops); return p.items.filter(i => i.isNew).length;
 }
 export async function backupData() {

@@ -4,7 +4,7 @@ import { S } from './store.js';
 import { connect } from './backend.js';
 import { $, $$, esc, icon, toast, applyFontSize, reduced, softChime, sheetOpen, closeSheet, openSheet, pickFrom } from './ui.js';
 import { V, viewToday, viewRooms, viewAll, allRows, viewWeek, viewProgress, todayModel, ring } from './views.js';
-import { openChore, openAdd, snoozeSheet, bulk } from './sheets.js';
+import { openChore, openAdd, snoozeSheet, bulk, logSheet, logMessage, entrySheet } from './sheets.js';
 import { viewSettings, wireSettings, viewTips, viewDeleted, viewPaused, openImport } from './pages.js';
 
 const root = $('#root');
@@ -66,14 +66,14 @@ function celebrate(card) {
   const r = card.getBoundingClientRect(), box = document.createElement('div'); box.className = 'spark'; box.style.cssText = `left:${r.right - 44}px;top:${r.top + r.height / 2}px`;
   box.innerHTML = '<i></i>'.repeat(8); document.body.append(box); setTimeout(() => box.remove(), 700);
 }
-function finish(id, card, who) {
+function finish(id, card, who, whenDay) {
   if (busy.has(id)) return; busy.add(id);
   card?.classList.add('doing'); celebrate(card);
   setTimeout(() => {
     busy.delete(id); const before = todayModel();
-    const undo = who ? D.markDone(id, who) : D.markDone(id), after = todayModel();
+    const undo = who ? D.markDone(id, who, whenDay) : D.markDone(id), after = todayModel();
     const c = D.chore(id);
-    toast(before.next && !after.next ? 'All clear. Lovely work!' : who && who.id !== S.meId ? `Done by ${who.name}` : `${E.pastVerb(c.title)}!`, { label: 'Undo', run: undo });
+    toast(before.next && !after.next ? 'All clear. Lovely work!' : who && (who.id !== S.meId || (whenDay && whenDay !== E.today())) ? logMessage(who, whenDay || E.today()) : `${E.pastVerb(c.title)}!`, { label: 'Undo', run: undo });
   }, reduced() ? 0 : 340);
 }
 
@@ -91,7 +91,8 @@ root.addEventListener('click', async e => {
   if (V.view === 'settings') return;
   if (d.filter) { V.filter = d.filter; return render(); }
   if (d.asneeded !== undefined) { V.showAsNeeded = !V.showAsNeeded; return render(); }
-  if (d.quick !== undefined) { V.quick = !V.quick; return render(); }
+  if (d.quick !== undefined) { const m = +d.quick; V.quick = V.quick === m ? null : m; return render(); }
+  if (d.entry) return entrySheet(d.entry);
   if (d.room) { const r = d.room; V.openRooms.has(r) ? V.openRooms.delete(r) : V.openRooms.add(r); V.currentRoom = r; return render(); }
   if (d.sort) { V.sort = { key: d.sort, dir: V.sort.key === d.sort ? -V.sort.dir : 1 }; return render(); }
   if (d.day) { V.weekDay = d.day; return render(); }
@@ -111,7 +112,7 @@ root.addEventListener('input', e => { if (e.target.id === 'all-q') { V.search = 
 root.addEventListener('focusout', () => setTimeout(() => { if (dirty) render(); }, 50));
 function doneBy(id, card) {
   const c = D.chore(id); if (!c) return;
-  pickFrom(`Who did ${E.stateOf(c, E.today(), D.seasons()).title}?`, S.people.map(p => ({ label: p.id === S.meId ? `${p.name} (me)` : p.name, value: p })), p => finish(id, card, { id: p.id, name: p.name }));
+  logSheet(id, (who, day) => finish(id, card, who, day));
 }
 function toggleSel(id) { V.selected.has(id) ? V.selected.delete(id) : V.selected.add(id); render(); }
 

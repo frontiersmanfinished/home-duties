@@ -96,16 +96,16 @@ export function viewPaused() {
 }
 
 const TIPS = [
-  ['Today', 'One big "Do this next" card, then anything overdue, due today and quick wins. Tap the round tick to finish a chore. You get 5 seconds to undo. The pills choose whose chores you see: "Mine + Anyone" is the default. "I\'ve got 10 minutes" shows only short jobs.'],
+  ['Today', 'One big "Do this next" card, then anything overdue, due today and quick wins. Tap the round tick to finish a chore. You get 5 seconds to undo. The pills choose whose chores you see: "Mine + Anyone" is the default. "1-minute wins" and "I\'ve got 10 minutes" show only short jobs.'],
   ['Overdue', 'Nothing hides. Overdue chores stay on Today and deepen in colour the later they get.'],
   ['Every day chores', 'Chores that roll over sit quietly at the bottom of Today. Ticking is optional. If you leave one, it just comes back tomorrow, never goes overdue and doesn\'t touch your streak.'],
   ['As needed', 'For jobs with no schedule. They sit in the As needed list on Today, showing how long since each was last done, and are never overdue. Tap the tick when you do one. Turn on a gentle nudge to bring one to the top after a set number of days.'],
   ['Skipping', 'Not needed today? Open the chore and tap Skip. It keeps the last time it was really done and moves on to the next one, without breaking your streak.'],
-  ['Swipes and selecting', 'Swipe a chore right for Done, left for snooze or skip. Press and hold a chore to select several, then move, reassign or delete them together. Press and hold the tick to choose who did it.'],
+  ['Swipes and selecting', 'Swipe a chore right for Done, left for snooze or skip. Press and hold a chore to select several, then move, reassign or delete them together. Press and hold the tick to choose who did it and when, such as yesterday. "When?" on a chore does the same.'],
   ['Rooms', 'Chores by room. The bar fills as a chore gets closer to due: green, then amber, then coral.'],
   ['All', 'Every chore in one flat table. Tap a column heading to sort, or search at the top. Slide sideways to see more columns.'],
   ['Week', 'Tap a day to see what lands on it. Below that are the bigger jobs coming in the next 3 months.'],
-  ['Progress', 'Your streak, this week by person, the last 8 weeks and the full history. Skips keep a streak alive but don\'t add to it.'],
+  ['Progress', 'Your streak, this week by person, the last 8 weeks and the full history. Skips keep a streak alive but don\'t add to it. A late tick for yesterday counts for yesterday. Tap any history entry to change who or which day, or to delete it.'],
   ['Adding a chore', 'Tap +, type a name and tap Add. Typing suggests presets. "More options" opens everything else. In Rooms, a new chore goes in the room you last opened.'],
   ['Repeats', '"After last done" counts from when it was really done. "Fixed day" sticks to a weekday, like bin night. Fixed chores roll forward if missed, unless you turn that off. "As needed" has no due date at all (see below).'],
   ['Due dates', 'Use the quick buttons or type +2d, +3w, +1m, or a date like 24/12.'],

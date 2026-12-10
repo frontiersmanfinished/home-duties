@@ -26,7 +26,13 @@ export const DEFAULT_SEASONS = [
   { id: 'growing', name: 'Growing season', months: [9, 10, 11, 12, 1, 2, 3, 4, 5] },
   { id: 'winter', name: 'Winter', months: [6, 7, 8] },
 ];
-export const DEFAULT_EFFORTS = [5, 15, 30, 60];
+export const DEFAULT_EFFORTS = [1, 5, 15, 30, 60];
+/** Nearest effort level. A tie goes to the smaller level, so a 10-minute job still counts for "I've got 10 minutes". */
+export function roundEffort(m, levels = DEFAULT_EFFORTS) {
+  const l = [...levels].sort((a, b) => a - b);
+  if (!m || !l.length) return m || l[0] || 15;
+  return l.reduce((best, x) => Math.abs(x - m) < Math.abs(best - m) ? x : best, l[0]);
+}
 
 export function newChore(over = {}) {
   return {
@@ -200,7 +206,7 @@ export function buildToday(chores, day, seasons, filter, meId, doneToday = 0, ma
   const rollover = rows.filter(s => s.status === 'rollover').sort((a, b) => (a.ticked - b.ticked) || a.title.localeCompare(b.title));
   // Quick wins are short jobs you could do early: not ones done or skipped today, and not fixed-day chores like bin night.
   const touchedToday = c => [c.last, c.skip].some(e => e && isoOfMs(e.at) === day);
-  const quick = rows.filter(s => s.status === 'soon' && (s.chore.effort || 0) <= 10 && !touchedToday(s.chore) && s.chore.repeat.type !== 'fixed').sort(sortByUrgency).slice(0, 4);
+  const quick = rows.filter(s => s.status === 'soon' && fits(s) && (s.chore.effort || 0) <= 10 && !touchedToday(s.chore) && s.chore.repeat.type !== 'fixed').sort(sortByUrgency).slice(0, 4);
   const next = overdue[0] || dueToday[0] || quick[0] || null;
   const total = doneToday + rows.filter(s => s.status === 'overdue' || s.status === 'today').length;
   return { next, overdue: overdue.filter(s => s !== next), dueToday: dueToday.filter(s => s !== next), quick: quick.filter(s => s !== next), rollover, asNeeded, total, done: doneToday, overdueCount: rows.filter(s => s.status === 'overdue').length };
@@ -225,18 +231,49 @@ export function projectDates(c, st, from, to, seasons) {
 }
 
 // ---- Recording work ----
-export function doneChanges(c, st, atMs, who, day, kind = 'done') {
+/**
+ * What a tick changes. `whenDay` is the day it was really done (H51): today by default, or an earlier day.
+ * Every tick becomes its own history entry; the chore's next due is worked out from the latest one.
+ */
+export function doneChanges(c, st, atMs, who, day, kind = 'done', whenDay = day) {
   const keys = ['last', 'skip', 'dueDate', 'snoozedUntil', 'stepsDone', 'doneThrough', 'completedAt'];
   const undo = {}; keys.forEach(k => { undo[k] = c[k] ?? (k === 'stepsDone' ? [] : null); });
-  const patch = { dueDate: null, snoozedUntil: null, stepsDone: [] };
-  if (kind === 'done') patch.last = { at: atMs, by: who.id, byName: who.name }; else patch.skip = { at: atMs };
+  const prev = Math.max(c.last?.at || 0, c.skip?.at || 0), latest = atMs >= prev;
+  const patch = latest ? { dueDate: null, snoozedUntil: null, stepsDone: [] } : {};
+  if (kind === 'done' && atMs >= (c.last?.at || 0)) patch.last = { at: atMs, by: who.id, byName: who.name };
+  if (kind === 'skip' && atMs >= (c.skip?.at || 0)) patch.skip = { at: atMs };
+  let covers = null;
   if (c.repeat.type === 'fixed') {
-    const latest = occOnOrBefore(c, day), occ = st.occ || st.due;
-    patch.doneThrough = latest && latest > occ ? latest : occ;
+    if (whenDay === day) { const l = occOnOrBefore(c, day), occ = st.occ || st.due; covers = l && l > occ ? l : occ; }
+    else covers = occOnOrBefore(c, whenDay) || st.occ || st.due;
+    patch.doneThrough = c.doneThrough && c.doneThrough > covers ? c.doneThrough : covers;
   }
-  if (c.repeat.type === 'none' && kind === 'done') patch.completedAt = atMs;
-  const log = { choreId: c.id, title: st.title || c.title, roomId: c.roomId, at: atMs, day, by: who.id, byName: who.name, kind, minutes: c.effort || 0 };
+  if (c.repeat.type === 'none' && kind === 'done' && atMs >= (c.completedAt || 0)) patch.completedAt = atMs;
+  const title = c.repeat.type === 'fixed' && covers ? displayTitle(c, covers) : st.title || c.title;
+  const log = { choreId: c.id, title, roomId: c.roomId, at: atMs, day: whenDay, by: who.id, byName: who.name, kind, minutes: c.effort || 0, ...(covers ? { covers } : {}) };
   return { patch, undo, log };
+}
+/** Timestamp for a tick on `whenDay`: now if it's today, otherwise midday that day. */
+export function atForDay(whenDay, nowMs = Date.now()) {
+  if (whenDay === isoOfMs(nowMs)) return nowMs;
+  const [y, m, d] = whenDay.split('-').map(Number);
+  return Math.min(new Date(y, m - 1, d, 12).getTime(), nowMs);
+}
+/** After a history entry is edited or deleted: rebuild the chore's done fields from what's left. */
+export function rebuildFromLog(c, entries, oldestLoadedMs = 0) {
+  const mine = entries.filter(e => e.choreId === c.id).sort((a, b) => b.at - a.at);
+  const done = mine.find(e => e.kind === 'done'), skip = mine.find(e => e.kind === 'skip');
+  const keepOld = x => x && x.at < oldestLoadedMs ? x : null; // older than the loaded history: leave alone
+  const patch = {
+    last: done ? { at: done.at, by: done.by, byName: done.byName } : keepOld(c.last),
+    skip: skip ? { at: skip.at } : keepOld(c.skip),
+  };
+  if (c.repeat.type === 'fixed') {
+    const cov = mine.map(e => e.covers || occOnOrBefore(c, e.day)).filter(Boolean).sort().pop() || null;
+    patch.doneThrough = cov || (c.doneThrough && oldestLoadedMs && !mine.length ? c.doneThrough : null);
+  }
+  if (c.repeat.type === 'none') patch.completedAt = done ? done.at : null;
+  return patch;
 }
 
 // ---- Momentum ----
@@ -377,11 +414,11 @@ export function spreadOffsets(items) {
   return out;
 }
 /** Turn plain rows or starter-file rows into chores, treated as done on `day`. */
-export function choresFromRows(rows, day) {
+export function choresFromRows(rows, day, levels = DEFAULT_EFFORTS) {
   const items = rows.map(r => ({ ...r, id: r.id || `c-${slug(r.title)}` }));
   const spread = spreadOffsets(items.filter(r => r.days && !r.fixed && !r.rollsOver && !r.oncePerSeason));
   return items.map(r => {
-    const c = newChore({ id: r.id, title: r.title, roomId: r.roomId || (r.area ? `r-${slug(r.area)}` : null), effort: r.effort || 15, icon: r.icon || null, rollsOver: !!r.rollsOver, months: r.months || null, seasonal: r.seasonal || null, startDate: day, notify: !!r.notify, timeOfDay: r.timeOfDay || '', notes: r.notes || '' });
+    const c = newChore({ id: r.id, title: r.title, roomId: r.roomId || (r.area ? `r-${slug(r.area)}` : null), effort: roundEffort(r.effort || 15, levels), icon: r.icon || null, rollsOver: !!r.rollsOver, months: r.months || null, seasonal: r.seasonal || null, startDate: day, notify: !!r.notify, timeOfDay: r.timeOfDay || '', notes: r.notes || '' });
     if (r.fixed) {
       c.repeat = { type: 'fixed', days: 7, daysMax: null, weekday: r.fixed.weekday, everyWeeks: r.fixed.everyWeeks || 1, anchor: null };
       c.alt = r.alt || null; c.holidayShift = !!r.holidayShift; c.rollForward = r.rollForward !== false;

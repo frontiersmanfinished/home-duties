@@ -44,6 +44,28 @@ assert.equal(E.stateOf(qw,T,S).status,'soon'); assert.equal(E.buildToday([qw],T,
 assert.equal(E.lastDoneText(qw,T),'Done today by Alex'); assert.equal(E.pastVerb('Put bins out'),'Done');
 // fixed-day chores never show early as quick wins
 assert.equal(E.stateOf(bins(),'2026-11-22',S).status,'soon'); assert.equal(E.buildToday([bins()],'2026-11-22',S,'all',null).next,null); assert.equal(E.buildToday([bins()],'2026-11-23',S,'all',null).next?.chore.id,'b');
+// H16 effort rounding
+assert.deepEqual([2,10,20,45,120,180,5,1].map(m=>E.roundEffort(m)),[1,5,15,30,60,60,5,1]);
+assert.equal(E.choresFromRows([{title:'x',days:7,effort:2}],T)[0].effort,1);
+assert.equal(E.buildToday([since(7,{title:'one',effort:1,dueDate:T}),since(7,{title:'five',effort:5,dueDate:T})],T,S,'all',null,0,1).next.title,'one');
+assert.equal(E.buildToday([since(7,{title:'five',effort:5,dueDate:T})],T,S,'all',null,0,1).next,null);
+// H51 past completions
+{ const Y='2026-11-18'; let c=since(7,{startDate:'2026-11-01'}); const at=E.atForDay(Y,new Date(2026,10,19,9).getTime());
+  assert.equal(E.isoOfMs(at),Y);
+  let d=E.doneChanges(c,E.stateOf(c,T,S),at,who,T,'done',Y); assert.equal(d.log.day,Y); c={...c,...d.patch}; assert.equal(E.stateOf(c,T,S).due,'2026-11-25');
+  // today's tick is newer; a later backdated tick for two days ago must not pull next due back
+  d=E.doneChanges(c,E.stateOf(c,T,S),new Date(2026,10,19,9).getTime(),who,T); const eToday={...d.log,id:'t'}; c={...c,...d.patch}; assert.equal(E.stateOf(c,T,S).due,'2026-11-26');
+  d=E.doneChanges(c,E.stateOf(c,T,S),E.atForDay('2026-11-17',new Date(2026,10,19,9).getTime()),{id:'p2',name:'Sam'},T,'done','2026-11-17'); assert.equal(d.patch.last,undefined); c={...c,...d.patch}; assert.equal(E.stateOf(c,T,S).due,'2026-11-26');
+  // streak counts a late tick for yesterday
+  assert.equal(E.streak([{day:T,kind:'done'},{day:Y,kind:'done'}],T),2);
+  // rebuild after deleting today's entry falls back to yesterday's
+  const entries=[{id:'y',choreId:c.id,kind:'done',at,day:Y,by:'p1',byName:'Alex'},{id:'o',choreId:c.id,kind:'done',at:E.atForDay('2026-11-17',at+1e8),day:'2026-11-17',by:'p2',byName:'Sam'}];
+  const r=E.rebuildFromLog(c,entries); assert.equal(E.isoOfMs(r.last.at),Y); assert.equal(E.stateOf({...c,...r},T,S).due,'2026-11-25');
+  assert.equal(E.rebuildFromLog(c,[]).last,null); }
+{ // bins ticked late for Monday on Tuesday cover Monday
+  let b=bins(); const d=E.doneChanges(b,E.stateOf(b,'2026-11-24',S),E.atForDay('2026-11-23',new Date(2026,10,24,9).getTime()),who,'2026-11-24','done','2026-11-23');
+  assert.equal(d.log.covers,'2026-11-23'); assert.equal(d.log.title,'Bins out: general + organics'); b={...b,...d.patch}; assert.equal(E.stateOf(b,'2026-11-24',S).due,'2026-11-30');
+  assert.equal(E.rebuildFromLog(b,[]).doneThrough,null); assert.equal(E.rebuildFromLog(b,[{...d.log,id:'x'}]).doneThrough,'2026-11-23'); }
 // streak
 const L=(day,kind='done')=>({day,kind}); assert.equal(E.streak([L(T),L('2026-11-18'),L('2026-11-17','skip'),L('2026-11-16')],T),3); assert.equal(E.streak([L('2026-11-18')],T),1); assert.equal(E.streak([L('2026-11-17')],T),0);
 // import
