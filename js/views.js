@@ -4,7 +4,7 @@ import * as D from './store.js';
 import { S } from './store.js';
 import { esc, icon, initials } from './ui.js';
 
-export const V = { quick: null, showAsNeeded: false, view: 'today', filter: 'mine', quick: false, openRooms: new Set(), roomsTouched: false, currentRoom: null, sort: { key: 'due', dir: 1 }, search: '', selected: new Set(), weekDay: null, trendPick: null, logShown: 40 };
+export const V = { kid: null, quick: null, showAsNeeded: false, view: 'today', filter: 'mine', quick: false, openRooms: new Set(), roomsTouched: false, currentRoom: null, sort: { key: 'due', dir: 1 }, search: '', selected: new Set(), weekDay: null, trendPick: null, logShown: 40 };
 export const states = (day = E.today()) => D.liveChores().map(c => E.stateOf(c, day, D.seasons()));
 
 function whoBadge(c) {
@@ -110,7 +110,7 @@ export function viewProgress(day) {
   const pick = trend.find(t => t.from === V.trendPick) || trend[trend.length - 1];
   const bars = trend.map(t => `<button class="b${t === pick ? ' on' : ''}" data-week="${t.from}" aria-label="Week of ${E.shortDate(t.from)}: ${t.count} done"><i style="height:${t.count ? Math.max(5, t.count / max * 100) : 0}%"></i></button>`).join('');
   const entries = log.slice().sort((a, b) => b.at - a.at).slice(0, V.logShown);
-  const rows = entries.map(e => `<li class="${e.kind === 'skip' ? 'skip' : ''}"><button class="entry" data-entry="${esc(e.id)}"><b>${esc(e.title)}</b><small>${e.kind === 'skip' ? 'Skipped' : 'Done'} by ${esc(D.person(e.by)?.name || e.byName)} · ${esc(E.shortDate(e.day))}</small></button></li>`).join('');
+  const rows = entries.map(e => `<li class="${e.kind === 'skip' ? 'skip' : ''}"><button class="entry" data-entry="${esc(e.id)}"><b>${esc(e.title)}</b><small>${e.pending ? 'Waiting for a parent to check · ' : ''}${e.kind === 'skip' ? 'Skipped' : 'Done'} by ${esc(D.person(e.by)?.name || e.byName)}${e.team ? ' (team)' : ''} · ${esc(E.shortDate(e.day))}</small></button></li>`).join('');
   return `<div class="stats"><div class="card"><b>${st}</b><small>day streak</small></div><div class="card"><b>${wk.count}</b><small>done this week</small></div><div class="card"><b>${E.effortText(wk.minutes) || '0 min'}</b><small>of effort</small></div></div>
   <h3 class="sec">This week by person</h3><div class="card">${wk.byPerson.map(p => `<div class="hb"><span>${esc(p.name)}</span><i><i style="width:${p.count / pmax * 100}%"></i></i><b>${p.count}</b></div>`).join('') || '<p class="muted">Nothing ticked off yet this week.</p>'}</div>
   <h3 class="sec">Last 8 weeks</h3><div class="card"><p class="cap"><b>${pick.count} done</b> in the week of ${esc(E.shortDate(pick.from))}${pick.minutes ? ` · ${esc(E.effortText(pick.minutes))}` : ''}</p><div class="bars">${bars}</div></div>

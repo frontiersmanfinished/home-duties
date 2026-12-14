@@ -10,7 +10,7 @@ const srv = http.createServer((q, r) => { let p = decodeURI(q.url.split('?')[0])
 const URL_ = 'http://localhost:4173/home-duties/', ALLOWED = ['alex@test.example', 'sam@test.example'];
 let db = {}; const pages = new Set();
 const results = []; const errors = [];
-async function check(name, fn) {  try { await fn(); results.push(['ok', name]); console.log('  ok  ', name); } catch (e) { results.push(['FAIL', name]); for (const p of pages) if (!p.isClosed()) await p.screenshot({ path: `${SHOTS}/fail-${results.length}-${pages.size}.png` }).catch(() => {}); console.log('  FAIL', name, '\n      ', String(e.message).split('\n').slice(0, 3).join(' ')); } }
+async function check(name, fn) {  try { await fn(); results.push(['ok', name]); console.log('  ok  ', name); } catch (e) { results.push(['FAIL', name]); let pi = 0; for (const p of pages) { pi++; if (!p.isClosed()) await p.screenshot({ path: `${SHOTS}/fail-${results.length}-p${pi}.png` }).catch(() => {}); } console.log('  FAIL', name, '\n      ', String(e.message).split('\n').slice(0, 3).join(' ')); } }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function applyOps(ops) { for (const o of ops) { if (o.type === 'delete') delete db[o.path]; else if (o.type === 'set') db[o.path] = o.merge ? { ...(db[o.path] || {}), ...o.data } : o.data; else if (db[o.path]) db[o.path] = { ...db[o.path], ...o.data }; } }
 const push = () => { for (const p of pages) p.evaluate(a => window.__fromServer && window.__fromServer(a), db).catch(() => {}); };
@@ -171,7 +171,63 @@ const cardFor = (p, title) => p.page.locator('.chore', { hasText: title }).first
     await A.page.click('#menu'); await A.page.click('[data-m=settings]');
   });
   await check('Settings: rename a room', async () => { await A.page.fill('[data-rename=rooms][data-id=r-pets]', 'Animals'); await A.page.locator('[data-rename=rooms][data-id=r-pets]').blur(); await until(() => docs('rooms').find(r => r.id === 'r-pets').name === 'Animals'); });
-  await check('text size is remembered on this phone', async () => { await A.page.locator('#font').fill('115'); await A.page.reload(); await A.page.waitForSelector('#nav'); assert.equal(await A.page.evaluate(() => document.documentElement.style.fontSize), '18.4px'); await A.page.evaluate(() => localStorage.setItem('hd.font', '100')); await A.page.reload(); await A.page.waitForSelector('#nav'); });
+  await check('H52 team effort: two people, full credit each, counted once', async () => {
+    await tab(A, 'today'); const before = docs('completions').filter(x => x.kind === 'done' && !x.pending).length;
+    const c = A.page.locator('.chore:has([data-done])').nth(1), id = await c.getAttribute('data-id'), b = await boxOf(c.locator('.tick'));
+    await A.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await A.page.mouse.down(); await sleep(560); await A.page.mouse.up();
+    await A.page.waitForSelector('#l-done'); await A.page.click('[data-lwho]:has-text("Sam")'); assert.equal(await A.page.locator('[data-lwho].on').count(), 1); await A.page.click('[data-lwho]:has-text("Alex")'); await A.page.waitForSelector('text=team effort: full credit each'); await A.page.click('#l-done');
+    await until(() => docs('completions').filter(x => x.choreId === id && x.team).length === 2);
+    const es = docs('completions').filter(x => x.choreId === id && x.team); assert.equal(es[0].team, es[1].team); assert.deepEqual(es.map(x => x.byName).sort(), ['Alex', 'Sam']);
+    assert.equal(docs('chores').find(x => x.id === id).last.byName, 'Alex & Sam'); await A.page.waitForSelector('#toast.show >> text=Done by Alex & Sam');
+    void before;
+  });
+  await check('fix: a range repeat does not light the Daily chip, and shows a plain summary', async () => {
+    await tab(A, 'all'); await A.page.fill('#all-q', 'Fix the tap'); await A.page.locator('tr:has-text("Fix the tap")').click();
+    await A.page.click('[data-rtype=since]'); await A.page.fill('[data-r=days]', '1'); await A.page.locator('[data-r=days]').blur(); await A.page.fill('[data-r=daysMax]', '3'); await A.page.locator('[data-r=daysMax]').blur();
+    await A.page.waitForSelector("text=Every 1 to 3 days after it's done"); assert.equal(await A.page.locator('[data-days="1"].on').count(), 0);
+    await A.page.click('[data-days="7"]'); await A.page.waitForSelector('[data-days="7"].on'); await A.page.waitForSelector("text=Every week after it's done");
+    await A.page.goBack(); await A.page.fill('#all-q', '');
+  });
+  await check('H53 mark a kid, choose chores and points', async () => {
+    await A.page.click('#menu'); await A.page.click('[data-m=settings]'); await A.page.fill('#add-people', 'Doug'); await A.page.click('[data-add=people]');
+    const k = await until(() => docs('people').find(p => p.name === 'Doug')); await A.page.click(`[data-kidset="${k.id}"]`);
+    await A.page.click('.sw-row:has-text("This is a kid")'); await until(() => docs('people').find(p => p.id === k.id).kid === true);
+    await A.page.waitForSelector('#ks-q'); await A.page.fill('#ks-q', 'make beds'); await A.page.locator('.ks-row:has-text("Make beds") input[data-kc]').check();
+    await until(() => docs('people').find(p => p.id === k.id).chorePoints?.[choreBy('Make beds').id] === 2);
+    await A.page.fill('#ks-q', 'clean toilets'); await A.page.locator('.ks-row:has-text("Clean toilets") input[data-kc]').check();
+    const toilets = choreBy('Clean toilets').id; await until(() => docs('people').find(p => p.id === k.id).chorePoints?.[toilets] === 2);
+    await A.page.fill(`[data-kp="${toilets}"]`, '4'); await A.page.locator(`[data-kp="${toilets}"]`).blur(); await until(() => docs('people').find(p => p.id === k.id).chorePoints[toilets] === 4);
+    await A.page.fill('#ks-q', ''); await shot(A, '15-kid-setup'); await A.page.goBack();
+  });
+  await check('H57 Streak settings: all kids and per kid, points or stars', async () => {
+    await A.page.click('[data-streakset]'); await A.page.click('[data-ss=savers][data-v="2"]'); await until(() => db['households/home/config/main'].kidStreak?.savers === 2);
+    await A.page.click('[data-ss=display][data-v=points]'); await until(() => db['households/home/config/main'].kidStreak?.display === 'points');
+    await A.page.click('[data-st]:has-text("Doug")'); await A.page.click('#ss-same'); await A.page.click('[data-ss=unit][data-v=weekly]');
+    await until(() => docs('people').find(p => p.name === 'Doug').streak?.unit === 'weekly'); await shot(A, '16-streak');
+    await A.page.click('#ss-same'); await until(() => !docs('people').find(p => p.name === 'Doug').streak); await A.page.goBack();
+  });
+  await check('H55, H58, H59 wish list, requirement, kid ticks, claim and give', async () => {
+    await A.page.click('#menu'); await A.page.click('[data-m=rewards]'); await A.page.waitForSelector('.kid-hero:has-text("Doug")');
+    await A.page.fill('#rw-wish', 'Movie night pick'); await A.page.click('[data-rw-wish]'); const w = await until(() => docs('rewards').find(r => r.title === 'Movie night pick')); assert.equal(w.status, 'waiting');
+    await A.page.click(`[data-rw-edit="${w.id}"]`); await A.page.fill('#rq-n', '5'); await A.page.click('#rq-save'); await until(() => docs('rewards').find(r => r.id === w.id).status === 'active');
+    assert.equal(docs('rewards').find(r => r.id === w.id).req.n, 5);
+    const toilets = choreBy('Clean toilets').id; await A.page.click(`[data-rw-tick="${toilets}"]`); await until(() => docs('completions').some(x => x.choreId === toilets && x.byName === 'Doug' && x.points === 4));
+    await A.page.waitForSelector('.rw:has-text("Movie night pick") >> text=4 points of 5');
+    const beds = choreBy('Make beds').id; await A.page.click(`[data-rw-tick="${beds}"]`); await until(() => docs('chores').find(c => c.id === beds).tickedOn === '2026-11-27');
+    await A.page.waitForSelector(`[data-rw-claim="${w.id}"]`); await shot(A, '17-rewards', true); await A.page.click(`[data-rw-claim="${w.id}"]`);
+    await until(() => docs('rewards').find(r => r.id === w.id).status === 'claimed'); await A.page.click(`[data-rw-give="${w.id}"]`);
+    await until(() => docs('rewards').find(r => r.id === w.id).status === 'given'); await A.page.waitForSelector('text=Rewards history'); await A.page.click(`[data-rw-again="${w.id}"]`);
+    await until(() => docs('rewards').filter(r => r.title === 'Movie night pick').length === 2); assert(await noOverflow(A));
+  });
+  await check('H60 parent checks a kid tick before it counts', async () => {
+    const k = docs('people').find(p => p.name === 'Doug'); await A.page.click(`[data-rw-setup="${k.id}"]`); await A.page.click('.sw-row:has-text("Check all their ticks")'); await until(() => docs('people').find(p => p.id === k.id).approveTicks); await A.page.goBack();
+    await setDay(A, '2026-11-28'); await tab(A, 'today'); await A.page.click('#menu'); await A.page.click('[data-m=rewards]');
+    const beds = choreBy('Make beds').id; await A.page.click(`[data-rw-tick="${beds}"]`); const pe = await until(() => docs('completions').find(x => x.choreId === beds && x.pending)); assert.notEqual(docs('chores').find(c => c.id === beds).tickedOn, '2026-11-28');
+    await A.page.waitForSelector('text=Waiting for a parent to check'); await A.page.click(`[data-rw-approve="${pe.id}"]`);
+    await until(() => !docs('completions').find(x => x.id === pe.id).pending && docs('chores').find(c => c.id === beds).tickedOn === '2026-11-28');
+    await setDay(A, '2026-11-27'); await tab(A, 'today');
+  });
+  await check('text size is remembered on this phone', async () => { await A.page.click('#menu'); await A.page.click('[data-m=settings]'); await A.page.locator('#font').fill('115'); await A.page.reload(); await A.page.waitForSelector('#nav'); assert.equal(await A.page.evaluate(() => document.documentElement.style.fontSize), '18.4px'); await A.page.evaluate(() => localStorage.setItem('hd.font', '100')); await A.page.reload(); await A.page.waitForSelector('#nav'); });
   await check('backup downloads every collection', async () => { await A.page.click('#menu'); await A.page.click('[data-m=settings]'); const [d] = await Promise.all([A.page.waitForEvent('download'), A.page.click('#export')]); const j = JSON.parse(fs.readFileSync(await d.path(), 'utf8')); assert.equal(j.kind, 'home-duties-backup'); assert.equal(j.data.chores.length, docs('chores').length); });
   await check('Tips page opens', async () => { await A.page.click('#menu'); await A.page.click('[data-m=tips]'); await A.page.waitForSelector('text=Swipes and selecting'); await tab(A, 'today'); });
   await check('long-press shortcuts: Add chore and Today', async () => { await A.page.goto(URL_ + '?add=1'); await A.page.waitForSelector('#q-name'); await A.page.goBack().catch(() => {}); await A.page.goto(URL_ + '?view=today'); await A.page.waitForSelector('.top h1:has-text("Today")'); });
@@ -180,10 +236,10 @@ const cardFor = (p, title) => p.page.locator('.chore', { hasText: title }).first
 
   console.log('Dark theme and offline start');
   const D = await phone(browser, 'Alex', 'alex@test.example', { dark: true, at: '2026-11-27T09:30:00+10:30' });
-  await check('dark theme follows the phone', async () => { await signIn(D); await D.page.waitForSelector('.next'); assert.equal(await D.page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(38, 48, 58)'); await shot(D, '09-dark'); await D.page.click('#fab'); await sleep(50); await D.page.goBack(); });
+  await check('dark theme follows the phone', async () => { await signIn(D); await D.page.waitForSelector('.next'); assert.equal(await D.page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(38, 48, 58)'); await shot(D, '09-dark'); await D.page.click('#menu'); await D.page.click('[data-m=rewards]'); await D.page.waitForSelector('.kid-hero'); await shot(D, '18-rewards-dark', true); await D.page.click('#nav [data-tab=today]'); await D.page.click('#fab'); await sleep(50); await D.page.goBack(); });
   await D.ctx.close(); pages.forEach(p => p.isClosed() && pages.delete(p));
   const W = await phone(browser, 'Alex', 'alex@test.example', { sw: true, at: '2026-11-27T09:30:00+10:30' });
-  await check('installed app opens with no connection', async () => { await signIn(W); await W.page.evaluate(() => navigator.serviceWorker.ready); await until(() => W.page.evaluate(async () => (await (await caches.open('home-duties-v8')).keys()).length > 15), 8000); await until(() => W.page.evaluate(() => !!navigator.serviceWorker.controller), 8000); await W.page.reload(); await W.page.waitForSelector('#nav'); await W.ctx.setOffline(true); await W.page.reload(); await W.page.waitForSelector('#nav', { timeout: 8000 }); await W.page.waitForSelector('.chore'); });
+  await check('installed app opens with no connection', async () => { await signIn(W); await W.page.evaluate(() => navigator.serviceWorker.ready); await until(() => W.page.evaluate(async () => (await (await caches.open('home-duties-v9')).keys()).length > 15), 8000); await until(() => W.page.evaluate(() => !!navigator.serviceWorker.controller), 8000); await W.page.reload(); await W.page.waitForSelector('#nav'); await W.ctx.setOffline(true); await W.page.reload(); await W.page.waitForSelector('#nav', { timeout: 8000 }); await W.page.waitForSelector('.chore'); });
   await W.ctx.close(); pages.forEach(p => p.isClosed() && pages.delete(p));
 
   await check('no script errors on any phone', () => assert.deepEqual(errors, []));

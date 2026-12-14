@@ -1,5 +1,6 @@
 // Live household data, and every change the app can make to it.
 import * as E from './engine.js';
+import * as K from './kids.js';
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)).replace(/-/g, '').slice(0, 20);
 const clean = o => JSON.parse(JSON.stringify(o, (k, v) => (v === undefined ? null : v)));
@@ -10,7 +11,7 @@ const DEFAULT_ROOMS = [['Kitchen', 'cooking-pot'], ['Bathroom', 'bath'], ['Bedro
 
 export const S = {
   phase: 'loading', user: null, meId: null, chores: [], log: [], olderLog: [], people: [], rooms: [], presets: [],
-  config: {}, pending: false, online: navigator.onLine, synced: {}, error: null,
+  rewards: [], config: {}, pending: false, online: navigator.onLine, synced: {}, error: null,
 };
 let api, listeners = [], changed = () => {}, purged = false;
 export const onChange = fn => { changed = fn; };
@@ -24,7 +25,8 @@ export const person = id => S.people.find(p => p.id === id);
 export const room = id => S.rooms.find(r => r.id === id) || S.rooms[0] || { id: null, name: 'No room', color: ROOM_COLOURS[0], icon: 'house' };
 export const liveChores = () => S.chores.filter(c => !c.deletedAt);
 export const allLog = () => [...S.log, ...S.olderLog];
-export const doneToday = day => S.log.filter(e => e.day === day && e.kind === 'done');
+export const doneToday = day => [...new Map(S.log.filter(e => e.day === day && e.kind === 'done' && !e.pending).map(e => [e.team || e.id, e])).values()];
+export const kids = () => S.people.filter(K.isKid);
 const firstName = u => ((u && (u.displayName || u.email)) || 'Me').split(/[\s@]/)[0];
 const write = ops => api.write(ops).catch(e => { S.error = e.code === 'permission-denied' ? 'This account can\'t save changes.' : 'A change could not be saved.'; console.error(e); notify(); });
 
@@ -34,7 +36,7 @@ export async function start(backend) {
   addEventListener('offline', () => { S.online = false; notify(); });
   api.onUser(u => {
     listeners.forEach(off => off()); listeners = [];
-    Object.assign(S, { user: u, meId: u ? `u_${u.uid}` : null, chores: [], log: [], olderLog: [], people: [], rooms: [], presets: [], config: {}, synced: {} });
+    Object.assign(S, { user: u, meId: u ? `u_${u.uid}` : null, chores: [], log: [], olderLog: [], people: [], rooms: [], presets: [], rewards: [], config: {}, synced: {} });
     S.phase = u ? 'loading' : 'signin';
     if (u) listenAll();
     notify();
@@ -53,12 +55,12 @@ function listenAll() {
     got.add(name); if (!m.fromCache) S.synced[name] = true;
     S.pendingBy = { ...(S.pendingBy || {}), [name]: m.pending };
     S.pending = Object.values(S.pendingBy).some(Boolean);
-    if (S.phase === 'loading' && got.size >= 5) S.phase = 'app';
+    if (S.phase === 'loading' && got.size >= 6) S.phase = 'app';
     afterSync(); notify();
   };
   const col = (name, key, sort) => listeners.push(api.listen(name, (rows, m) => { S[key] = sort ? rows.sort(sort) : rows; seen(name, m); }, denied));
   col('chores', 'chores'); col('people', 'people', (a, b) => a.name.localeCompare(b.name));
-  col('rooms', 'rooms', (a, b) => (a.order ?? 99) - (b.order ?? 99)); col('presets', 'presets', (a, b) => a.title.localeCompare(b.title));
+  col('rooms', 'rooms', (a, b) => (a.order ?? 99) - (b.order ?? 99)); col('presets', 'presets', (a, b) => a.title.localeCompare(b.title)); col('rewards', 'rewards', (a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   listeners.push(api.listen('completions', (rows, m) => { S.log = rows.sort((a, b) => b.at - a.at); seen('completions', m); }, denied, Date.now() - HISTORY_DAYS * E.DAY_MS));
   listeners.push(api.listenDoc('config', 'main', (d, m) => { S.config = d || {}; if (!m.fromCache) S.synced.config = true; afterSync(); notify(); }, denied));
 }
@@ -96,12 +98,51 @@ export const patchChore = (id, fields) => write([{ type: 'update', col: 'chores'
 export const patchMany = (ids, fields) => write(ids.map(id => ({ type: 'update', col: 'chores', id, data: clean({ ...fields, updatedAt: Date.now() }) })));
 export const chore = id => S.chores.find(c => c.id === id);
 
-function record(c, kind, who, whenDay) {
+/**
+ * Record a tick. `who` can be several people (a team effort): each gets their own history entry, with
+ * kids' points, so everyone gets full credit. `pending` holds a kid's tick for a parent to check (H60).
+ */
+function record(c, kind, whoIn, whenDay, { pending = false, extra = {} } = {}) {
+  const team = Array.isArray(whoIn) ? whoIn : [whoIn];
   const day = E.today(), when = whenDay && whenDay < day ? whenDay : day, st = E.stateOf(c, day, seasons());
-  const { patch, undo, log } = E.doneChanges(c, st, E.atForDay(when), who, day, kind, when), logId = uid();
-  write([{ type: 'set', col: 'completions', id: logId, data: clean(log) }, { type: 'update', col: 'chores', id: c.id, data: clean({ ...patch, updatedAt: Date.now() }) }]);
-  return () => write([{ type: 'delete', col: 'completions', id: logId }, { type: 'update', col: 'chores', id: c.id, data: clean({ ...undo, updatedAt: Date.now() }) }]);
+  const { patch, undo, log } = E.doneChanges(c, st, E.atForDay(when), team, day, kind, when);
+  const teamId = team.length > 1 ? uid() : null, ids = team.map(() => uid());
+  const ops = team.map((p, i) => ({ type: 'set', col: 'completions', id: ids[i], data: clean({ ...log, by: p.id, byName: p.name, ...(teamId ? { team: teamId } : {}), ...(kind === 'done' && K.pointsFor(person(p.id), c.id) != null ? { points: K.pointsFor(person(p.id), c.id) } : {}), ...(pending ? { pending: true } : {}) }) }));
+  if (!pending) ops.push({ type: 'update', col: 'chores', id: c.id, data: clean({ ...patch, ...extra, updatedAt: Date.now() }) });
+  write(ops);
+  return () => write([...ids.map(id => ({ type: 'delete', col: 'completions', id })), ...(pending ? [] : [{ type: 'update', col: 'chores', id: c.id, data: clean({ ...undo, ...(extra.tickedOn !== undefined ? { tickedOn: c.tickedOn ?? null } : {}), updatedAt: Date.now() }) }])]);
 }
+/** A kid ticks their own chore on the Rewards page. Daily rollover chores are ticked for today too. */
+export function kidTick(choreId, kidId) {
+  const c = chore(choreId), kid = person(kidId), day = E.today(), st = E.stateOf(c, day, seasons());
+  const pending = K.needsCheck(kid, choreId);
+  return record(c, 'done', { id: kid.id, name: kid.name }, day, { pending, extra: st.status === 'rollover' ? { tickedOn: day } : {} });
+}
+/** A parent checks a kid's tick: it then counts and moves the chore on. */
+export function approveEntry(id) {
+  const e = S.log.find(x => x.id === id); if (!e) return;
+  const c = chore(e.choreId), ops = [{ type: 'update', col: 'completions', id, data: { pending: null } }];
+  if (c) {
+    const day = E.today(), st = E.stateOf(c, day, seasons()), { patch } = E.doneChanges(c, st, e.at, { id: e.by, name: e.byName }, day, 'done', e.day);
+    ops.push({ type: 'update', col: 'chores', id: c.id, data: clean({ ...patch, ...(st.status === 'rollover' && e.day === day ? { tickedOn: day } : {}), updatedAt: Date.now() }) });
+  }
+  write(ops);
+}
+export const rejectEntry = id => write([{ type: 'delete', col: 'completions', id }]);
+export const pendingFor = kidId => S.log.filter(e => e.pending && (!kidId || e.by === kidId));
+
+// ---- Kids and rewards ----
+export function setKid(personId, on) {
+  const p = person(personId); if (!p) return;
+  if (!on) return write([{ type: 'update', col: 'people', id: p.id, data: { kid: false } }]);
+  const pts = { ...(p.chorePoints || {}) };
+  if (!p.chorePoints) liveChores().filter(c => c.assignees.includes(p.id)).forEach(c => { pts[c.id] = K.defaultPoints(c.effort); });
+  write([{ type: 'update', col: 'people', id: p.id, data: { kid: true, kidSince: p.kidSince || E.today(), chorePoints: pts } }]);
+}
+export const patchPerson = (id, data) => write([{ type: 'update', col: 'people', id, data: clean(data) }]);
+export function addWish(kidId, title) { return saveItem('rewards', null, { kidId, title, status: 'waiting', tier: 'everyday', req: null, createdAt: Date.now() }); }
+export const patchReward = (id, data) => write([{ type: 'update', col: 'rewards', id, data: clean(data) }]);
+export const deleteReward = id => write([{ type: 'delete', col: 'rewards', id }]);
 export const markDone = (id, who = me(), whenDay) => record(chore(id), 'done', who, whenDay);
 const oldestLoaded = () => (S.olderLog.length ? 0 : Date.now() - HISTORY_DAYS * E.DAY_MS);
 /** Edit a history entry's person or day, then rebuild its chore's last done and next due. */
@@ -177,7 +218,7 @@ export function applyImport(p) {
   const ops = [], now = Date.now();
   if (p.kind === 'backup') {
     const d = p.backup.data;
-    for (const col of ['chores', 'people', 'rooms', 'presets', 'completions']) (d[col] || []).forEach(x => ops.push({ type: 'set', col, id: x.id, data: clean(noId(x)) }));
+    for (const col of ['chores', 'people', 'rooms', 'presets', 'completions', 'rewards']) (d[col] || []).forEach(x => ops.push({ type: 'set', col, id: x.id, data: clean(noId(x)) }));
     if (d.config) ops.push({ type: 'set', col: 'config', id: 'main', data: clean(d.config), merge: true });
     write(ops); return ops.length;
   }
@@ -193,6 +234,6 @@ export function applyImport(p) {
   write(ops); return p.items.filter(i => i.isNew).length;
 }
 export async function backupData() {
-  const [chores, people, rooms, presets, completions] = await Promise.all(['chores', 'people', 'rooms', 'presets', 'completions'].map(n => api.getAll(n)));
-  return { kind: 'home-duties-backup', version: 1, exportedAt: new Date().toISOString(), data: { chores, people, rooms, presets, completions, config: S.config } };
+  const [chores, people, rooms, presets, completions, rewards] = await Promise.all(['chores', 'people', 'rooms', 'presets', 'completions', 'rewards'].map(n => api.getAll(n)));
+  return { kind: 'home-duties-backup', version: 1, exportedAt: new Date().toISOString(), data: { chores, people, rooms, presets, completions, rewards, config: S.config } };
 }

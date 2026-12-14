@@ -235,12 +235,13 @@ export function projectDates(c, st, from, to, seasons) {
  * What a tick changes. `whenDay` is the day it was really done (H51): today by default, or an earlier day.
  * Every tick becomes its own history entry; the chore's next due is worked out from the latest one.
  */
-export function doneChanges(c, st, atMs, who, day, kind = 'done', whenDay = day) {
+export function doneChanges(c, st, atMs, whoIn, day, kind = 'done', whenDay = day) {
+  const team = Array.isArray(whoIn) ? whoIn : [whoIn], who = team.length > 1 ? { id: team[0].id, name: teamNames(team) } : team[0];
   const keys = ['last', 'skip', 'dueDate', 'snoozedUntil', 'stepsDone', 'doneThrough', 'completedAt'];
   const undo = {}; keys.forEach(k => { undo[k] = c[k] ?? (k === 'stepsDone' ? [] : null); });
   const prev = Math.max(c.last?.at || 0, c.skip?.at || 0), latest = atMs >= prev;
   const patch = latest ? { dueDate: null, snoozedUntil: null, stepsDone: [] } : {};
-  if (kind === 'done' && atMs >= (c.last?.at || 0)) patch.last = { at: atMs, by: who.id, byName: who.name };
+  if (kind === 'done' && atMs >= (c.last?.at || 0)) patch.last = { at: atMs, by: who.id, byName: who.name, ...(team.length > 1 ? { team: team.map(p => p.id) } : {}) };
   if (kind === 'skip' && atMs >= (c.skip?.at || 0)) patch.skip = { at: atMs };
   let covers = null;
   if (c.repeat.type === 'fixed') {
@@ -254,6 +255,7 @@ export function doneChanges(c, st, atMs, who, day, kind = 'done', whenDay = day)
   return { patch, undo, log };
 }
 /** Timestamp for a tick on `whenDay`: now if it's today, otherwise midday that day. */
+export const teamNames = list => list.length < 3 ? list.map(p => p.name).join(' & ') : `${list.slice(0, -1).map(p => p.name).join(', ')} & ${list.at(-1).name}`;
 export function atForDay(whenDay, nowMs = Date.now()) {
   if (whenDay === isoOfMs(nowMs)) return nowMs;
   const [y, m, d] = whenDay.split('-').map(Number);
@@ -261,11 +263,12 @@ export function atForDay(whenDay, nowMs = Date.now()) {
 }
 /** After a history entry is edited or deleted: rebuild the chore's done fields from what's left. */
 export function rebuildFromLog(c, entries, oldestLoadedMs = 0) {
-  const mine = entries.filter(e => e.choreId === c.id).sort((a, b) => b.at - a.at);
+  const mine = entries.filter(e => e.choreId === c.id && !e.pending).sort((a, b) => b.at - a.at);
   const done = mine.find(e => e.kind === 'done'), skip = mine.find(e => e.kind === 'skip');
+  const mates = done && done.team ? mine.filter(e => e.team === done.team && e.kind === 'done') : [];
   const keepOld = x => x && x.at < oldestLoadedMs ? x : null; // older than the loaded history: leave alone
   const patch = {
-    last: done ? { at: done.at, by: done.by, byName: done.byName } : keepOld(c.last),
+    last: done ? (mates.length > 1 ? { at: done.at, by: mates[0].by, byName: teamNames(mates.map(e => ({ name: e.byName }))), team: mates.map(e => e.by) } : { at: done.at, by: done.by, byName: done.byName }) : keepOld(c.last),
     skip: skip ? { at: skip.at } : keepOld(c.skip),
   };
   if (c.repeat.type === 'fixed') {
@@ -279,7 +282,7 @@ export function rebuildFromLog(c, entries, oldestLoadedMs = 0) {
 // ---- Momentum ----
 export function streak(log, day) {
   const done = new Set(), kept = new Set();
-  for (const e of log) (e.kind === 'done' ? done : kept).add(e.day);
+  for (const e of log) if (!e.pending) (e.kind === 'done' ? done : kept).add(e.day);
   let d = done.has(day) || kept.has(day) ? day : addDays(day, -1), n = 0;
   for (let i = 0; i < 4000; i++, d = addDays(d, -1)) {
     if (done.has(d)) n++; else if (!kept.has(d)) break;
@@ -287,10 +290,12 @@ export function streak(log, day) {
   return n;
 }
 export function periodStats(log, from, to, people = []) {
-  const items = log.filter(e => e.kind === 'done' && e.day >= from && e.day <= to), by = new Map();
+  const items = log.filter(e => e.kind === 'done' && !e.pending && e.day >= from && e.day <= to), by = new Map();
   for (const e of items) { const k = e.by || e.byName; const r = by.get(k) || { id: k, name: e.byName || 'Someone', count: 0, minutes: 0 }; r.count++; r.minutes += e.minutes || 0; by.set(k, r); }
   for (const p of people) { const r = by.get(p.id); if (r) r.name = p.name; }
-  return { count: items.length, minutes: items.reduce((a, e) => a + (e.minutes || 0), 0), byPerson: [...by.values()].sort((a, b) => b.count - a.count) };
+  // Everyone in a team effort gets full credit, but the household total counts the job once.
+  const once = [...new Map(items.map(e => [e.team || e.id || `${e.choreId}${e.at}${e.by}`, e])).values()];
+  return { count: once.length, minutes: once.reduce((a, e) => a + (e.minutes || 0), 0), byPerson: [...by.values()].sort((a, b) => b.count - a.count) };
 }
 export function weeklyTrend(log, day, weeks = 8) {
   const m = mondayOf(day), out = [];
@@ -330,7 +335,7 @@ export function intervalText(c) {
   if (r.type === 'asneeded') return r.nudgeDays ? `As needed (nudge after ${r.nudgeDays} days)` : 'As needed';
   if (r.type === 'fixed') return `Every ${(r.everyWeeks || 1) > 1 ? r.everyWeeks + ' weeks on ' : ''}${DAYS_LONG[r.weekday ?? 1]}`;
   const d = r.days;
-  const range = r.daysMax ? `${d} to ${r.daysMax} days` : d === 1 ? 'day' : d === 7 ? 'week' : d === 14 ? 'fortnight' : d === 30 ? 'month' : d === 90 ? '3 months' : d === 180 ? '6 months' : d === 365 ? 'year' : `${d} days`;
+  const range = r.daysMax && r.daysMax > d ? `${d} to ${r.daysMax} days` : d === 1 ? 'day' : d === 7 ? 'week' : d === 14 ? 'fortnight' : d === 30 ? 'month' : d === 90 ? '3 months' : d === 180 ? '6 months' : d === 365 ? 'year' : `${d} days`;
   return `Every ${range}`;
 }
 export const effortText = m => !m ? '' : m >= 60 ? `${+(m / 60).toFixed(1)} hr` : `${m} min`;

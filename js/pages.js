@@ -4,13 +4,14 @@ import * as D from './store.js';
 import { S, ROOM_COLOURS } from './store.js';
 import { $, esc, icon, closeSheet, openSheet, confirmBox, pickFrom, toast, local, applyFontSize } from './ui.js';
 import { ICONS } from './icons.js';
+import { kidSetupSheet, streakSheet } from './rewards.js';
 
 const listRow = (col, it, label, extra = '') => `<div class="set-row"><input data-rename="${col}" data-id="${esc(it.id)}" value="${esc(label)}" aria-label="Name">${extra}<button class="x" data-del="${col}" data-id="${esc(it.id)}" aria-label="Remove ${esc(label)}">${icon('trash-2')}</button></div>`;
 const addRow = (col, ph) => `<div class="row in"><input id="add-${col}" placeholder="${ph}"><button class="btn ghost" data-add="${col}">Add</button></div>`;
 
 export function viewSettings() {
   const fs = local.get('font', 100), seasons = D.seasons();
-  return `<h3 class="sec">Family</h3><div class="card">${S.people.map(p => listRow('people', p, p.name, p.uid ? '<small class="tag">signs in</small>' : '')).join('')}${addRow('people', 'Add a family member')}</div>
+  return `<h3 class="sec">Family</h3><div class="card">${S.people.map(p => listRow('people', p, p.name, p.uid ? '<small class="tag">signs in</small>' : `<button class="pill${p.kid ? ' on' : ''}" data-kidset="${esc(p.id)}" aria-label="Kid settings for ${esc(p.name)}">${icon('star')} Kid</button>`)).join('')}${addRow('people', 'Add a family member')}<button class="btn ghost wide" data-streakset>${icon('flame')} Streak settings</button></div>
   <h3 class="sec">Rooms</h3><div class="card">${S.rooms.map(r => listRow('rooms', r, r.name, `<button class="swatch" style="--tile:${esc(r.color)}" data-roomstyle="${esc(r.id)}" aria-label="Colour and icon for ${esc(r.name)}">${icon(r.icon)}</button>`)).join('')}${addRow('rooms', 'Add a room')}</div>
   <h3 class="sec">Effort levels (minutes)</h3><div class="card"><div class="pills wrap">${D.efforts().map(m => `<button class="pill on" data-deleff="${m}" aria-label="Remove ${m} minutes">${m} ${icon('x')}</button>`).join('')}</div><div class="row in"><input id="add-eff" type="number" inputmode="numeric" min="1" placeholder="Minutes"><button class="btn ghost" data-add="eff">Add</button></div></div>
   <h3 class="sec">Seasons</h3><div class="card">${seasons.map(s => `<div class="fld"><span>${esc(s.name)}</span><div class="pills wrap">${E.MONTHS.map((m, i) => `<button class="pill${s.months.includes(i + 1) ? ' on' : ''}" data-smon="${esc(s.id)}" data-m="${i + 1}">${m}</button>`).join('')}</div></div>`).join('')}</div>
@@ -49,6 +50,8 @@ export function wireSettings(root, rerender) {
       pickFrom(`Move ${r.name} chores to`, others.map(x => ({ label: x.name, value: x.id, icon: x.icon, color: x.color })), v => D.removeRoom(r.id, v));
     } else if (d.del) D.deleteItem(d.del, d.id);
     else if (d.roomstyle) roomStyle(d.roomstyle);
+    else if (d.kidset) kidSetupSheet(d.kidset);
+    else if (d.streakset !== undefined) streakSheet();
     else if (b.id === 'export') exportFile();
     else if (b.id === 'signout') confirmBox('Sign out?', 'Your chores stay safe in the household list.', 'Sign out', () => D.signOut(), false);
     void rerender;
@@ -100,6 +103,8 @@ const TIPS = [
   ['Overdue', 'Nothing hides. Overdue chores stay on Today and deepen in colour the later they get.'],
   ['Every day chores', 'Chores that roll over sit quietly at the bottom of Today. Ticking is optional. If you leave one, it just comes back tomorrow, never goes overdue and doesn\'t touch your streak.'],
   ['As needed', 'For jobs with no schedule. They sit in the As needed list on Today, showing how long since each was last done, and are never overdue. Tap the tick when you do one. Turn on a gentle nudge to bring one to the top after a set number of days.'],
+  ['Kids\' rewards', 'In Settings, under Family, tap Kid next to a child, then choose which chores count and how many points or stars each is worth. On the Rewards page (in the menu), kids tick their own chores, add wishes, and claim rewards when they\'ve earned them. A parent sets what each wish takes: points, days this week, or a streak, and marks a claimed reward as given. Streak settings set the rules. Nothing is ever taken away, and a missed day just restarts the streak.'],
+  ['Team efforts', 'When several people did a job together, tap each of them under Who. Everyone gets full credit, including kids\' points.'],
   ['Skipping', 'Not needed today? Open the chore and tap Skip. It keeps the last time it was really done and moves on to the next one, without breaking your streak.'],
   ['Swipes and selecting', 'Swipe a chore right for Done, left for snooze or skip. Press and hold a chore to select several, then move, reassign or delete them together. Press and hold the tick to choose who did it and when, such as yesterday. "When?" on a chore does the same.'],
   ['Rooms', 'Chores by room. The bar fills as a chore gets closer to due: green, then amber, then coral.'],

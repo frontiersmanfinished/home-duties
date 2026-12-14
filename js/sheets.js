@@ -13,28 +13,29 @@ const stepId = () => Math.random().toString(36).slice(2, 9);
 const undoToast = (msg, undo) => toast(msg, undo ? { label: 'Undo', run: undo } : null);
 
 const whenOptions = day => [['Today', day], ['Yesterday', E.addDays(day, -1)], ['2 days ago', E.addDays(day, -2)]];
-export function logMessage(who, day) {
-  const today = E.today(), whenTxt = day === today ? '' : day === E.addDays(today, -1) ? ' yesterday' : ` on ${E.shortDate(day)}`;
-  return who.id === S.meId ? `Logged as done${whenTxt}` : `Done by ${who.name}${whenTxt}`;
+export function logMessage(whoIn, day) {
+  const who = Array.isArray(whoIn) ? whoIn : [whoIn], today = E.today(), whenTxt = day === today ? '' : day === E.addDays(today, -1) ? ' yesterday' : ` on ${E.shortDate(day)}`;
+  return who.length === 1 && who[0].id === S.meId ? `Logged as done${whenTxt}` : `Done by ${E.teamNames(who)}${whenTxt}`;
 }
-/** H51: who did it and when. Defaults to you and today, so one tap on Done still works. */
+/** H51 and H52: who did it (one or more people) and when. Defaults to you and today, so one tap on Done still works. */
 export function logSheet(id, onDone) {
   const c = D.chore(id); if (!c) return;
   const day = E.today(), st = E.stateOf(c, day, D.seasons());
-  let who = D.me(), when = day;
+  let who = [S.meId], when = day, touched = false;
   const b = openSheet('');
   const draw = () => {
     const quick = whenOptions(day), picked = !quick.some(([, v]) => v === when);
-    b.innerHTML = `<h2>${esc(st.title)}</h2><div class="fld"><span>Who</span><div class="pills wrap">${S.people.map(p => `<button class="pill${p.id === who.id ? ' on' : ''}" data-lwho="${esc(p.id)}">${esc(p.id === S.meId ? `${p.name} (me)` : p.name)}</button>`).join('')}</div></div>
+    b.innerHTML = `<h2>${esc(st.title)}</h2><div class="fld"><span>Who ${who.length > 1 ? '<small class="tag">team effort: full credit each</small>' : '<small class="tag">tap more names for a team effort</small>'}</span><div class="pills wrap">${S.people.map(p => `<button class="pill${who.includes(p.id) ? ' on' : ''}" data-lwho="${esc(p.id)}">${esc(p.id === S.meId ? `${p.name} (me)` : p.name)}</button>`).join('')}</div></div>
     <div class="fld"><span>When</span><div class="pills wrap">${quick.map(([l, v]) => `<button class="pill${v === when ? ' on' : ''}" data-lwhen="${v}">${l}</button>`).join('')}<label class="pill date-pill${picked ? ' on' : ''}">${icon('calendar')} ${picked ? esc(E.shortDate(when)) : 'Pick a date'}<input type="date" id="l-date" max="${day}" value="${when}" aria-label="Pick a date"></label></div></div>
     <button class="btn primary wide" id="l-done">${icon('check')} Done</button>`;
   };
   draw();
   b.addEventListener('click', e => {
     const t = e.target.closest('button'); if (!t) return;
-    if (t.dataset.lwho) { const p = D.person(t.dataset.lwho); who = { id: p.id, name: p.name }; draw(); }
+    // First tap on another name swaps you out (one tap to log for someone else); more taps add people for a team effort.
+    if (t.dataset.lwho) { const id = t.dataset.lwho; if (!touched && who.length === 1 && who[0] === S.meId && id !== S.meId) who = [id]; else who = who.includes(id) ? (who.length > 1 ? who.filter(x => x !== id) : who) : [...who, id]; touched = true; draw(); }
     else if (t.dataset.lwhen) { when = t.dataset.lwhen; draw(); }
-    else if (t.id === 'l-done') { closeSheet(); onDone(who, when); }
+    else if (t.id === 'l-done') { closeSheet(); const order = id => S.people.findIndex(p => p.id === id); onDone([...who].sort((x, y) => order(x) - order(y)).map(id => { const p = D.person(id) || D.me(); return { id: p.id, name: p.name }; }), when); }
   });
   b.addEventListener('change', e => { if (e.target.id === 'l-date' && e.target.value) { when = e.target.value > day ? day : e.target.value; draw(); } });
 }
@@ -85,7 +86,7 @@ function formHtml(c, draft) {
   <label class="fld"><span>Room</span><select data-f="roomId">${S.rooms.map(r => `<option value="${esc(r.id)}" ${r.id === c.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
   <div class="fld"><span>Who</span><div class="pills wrap">${chip('who', 'anyone', anyone, 'Anyone')}${S.people.map(p => chip('who', p.id, who.includes(p.id), p.name)).join('')}</div></div>
   <div class="fld"><span>Repeat</span><div class="seg">${[['none', 'No repeat'], ['since', 'After last done'], ['fixed', 'Fixed day'], ['asneeded', 'As needed']].map(([v, l]) => `<button type="button" class="${R.type === v ? 'on' : ''}" data-rtype="${v}">${l}</button>`).join('')}</div></div>
-  ${R.type === 'since' ? `<div class="fld"><div class="pills wrap">${DAY_CHIPS.map(([d, l]) => chip('days', d, R.days === d, l)).join('')}</div><div class="row in"><span>Every</span><input type="number" min="1" inputmode="numeric" data-r="days" value="${R.days}" aria-label="Days"><span>to</span><input type="number" min="1" inputmode="numeric" data-r="daysMax" value="${R.daysMax ?? ''}" placeholder="–" aria-label="Up to days"><span>days after it's done</span></div></div>` : ''}
+  ${R.type === 'since' ? `<div class="fld"><div class="pills wrap">${DAY_CHIPS.map(([d, l]) => chip('days', d, R.days === d && !(R.daysMax > R.days), l)).join('')}</div><p class="muted hint">${esc(E.intervalText(c))} after it's done</p><div class="row in"><span>Every</span><input type="number" min="1" inputmode="numeric" data-r="days" value="${R.days}" aria-label="Days"><span>to</span><input type="number" min="1" inputmode="numeric" data-r="daysMax" value="${R.daysMax ?? ''}" placeholder="–" aria-label="Up to days"><span>days after it's done</span></div></div>` : ''}
   ${R.type === 'asneeded' ? `<div class="fld"><p class="muted hint">No due date and never overdue. It sits in the As needed list on Today, showing how long since it was last done.</p>${sw('hasNudge', !!R.nudgeDays, 'Gentle nudge', 'Shows it on Today after a set number of days.')}${R.nudgeDays ? `<div class="row in"><span>Nudge after</span><input type="number" min="1" inputmode="numeric" data-r="nudgeDays" value="${R.nudgeDays}" aria-label="Nudge after days"><span>days</span></div>` : ''}</div>` : ''}
   ${R.type === 'fixed' ? `<div class="fld"><div class="pills wrap">${[1, 2, 3, 4, 5, 6, 0].map(d => chip('wd', d, (R.weekday ?? 1) === d, E.DAYS[d])).join('')}</div><div class="row in"><span>Every</span><input type="number" min="1" inputmode="numeric" data-r="everyWeeks" value="${R.everyWeeks || 1}" aria-label="Weeks"><span>week(s)</span></div><label class="fld sub"><span>Time of day (optional)</span><input data-f="timeOfDay" value="${esc(c.timeOfDay)}" placeholder="this evening"></label>${sw('rollForward', c.rollForward !== false, 'Roll forward if missed', 'A missed one moves to the next date.')}${sw('hasAlt', !!c.alt, 'Alternating details', 'Such as recycling one week, organics the next.')}
     ${c.alt ? `<div class="box"><label class="fld sub"><span>Title pattern</span><input data-alt="format" value="${esc(c.alt.format)}"></label><label class="fld sub"><span>Details, one per line</span><textarea rows="2" data-alt="labels">${esc(c.alt.labels.join('\n'))}</textarea></label><label class="fld sub"><span>A date the first detail applies</span><input type="date" data-alt="anchor" value="${esc(c.alt.anchor)}"></label><label class="fld sub"><span>Days from this chore to that date</span><input type="number" inputmode="numeric" data-alt="offset" value="${c.alt.offset || 0}"></label></div>` : ''}
@@ -99,7 +100,7 @@ function formHtml(c, draft) {
   <details class="fold" ${c.months || c.seasonal ? 'open' : ''}><summary>Seasons</summary><div class="fld"><span>Active months</span><div class="pills wrap">${E.MONTHS.map((m, i) => chip('mon', i + 1, !c.months || c.months.includes(i + 1), m)).join('')}</div></div>${sw('hasSeasonal', !!c.seasonal, 'Change with the season')}${c.seasonal ? seasons.map(s => { const r = c.seasonal[s.id] || {}; return `<div class="row in"><b class="grow">${esc(s.name)}</b><span>every</span><input type="number" min="1" inputmode="numeric" data-season="${esc(s.id)}" value="${r.days || ''}" placeholder="${R.days}" ${r.paused ? 'disabled' : ''} aria-label="${esc(s.name)} days"><label class="mini"><input type="checkbox" data-spause="${esc(s.id)}" ${r.paused ? 'checked' : ''}> Paused</label></div>`; }).join('') : ''}</details>
   <div class="fld"><span>Checklist steps</span>${(c.steps || []).map(s => `<div class="step"><input type="checkbox" data-stepdone="${s.id}" ${(c.stepsDone || []).includes(s.id) ? 'checked' : ''} aria-label="Done"><input data-step="${s.id}" value="${esc(s.text)}" aria-label="Step"><button class="x" data-unstep="${s.id}" aria-label="Remove step">${icon('x')}</button></div>`).join('')}<div class="row in"><input id="new-step" placeholder="Add a step"><button class="btn ghost" data-act="step">Add</button></div></div>
   <label class="fld"><span>Notes</span><textarea rows="2" data-f="notes">${esc(c.notes)}</textarea></label>
-  ${draft ? `<button class="btn primary wide sticky" data-act="create">Add chore</button>` : `<div class="fld"><span>History</span><ul class="log">${hist.map(e => `<li><button class="entry" data-entry="${esc(e.id)}"><b>${e.kind === 'skip' ? 'Skipped' : 'Done'} by ${esc(D.person(e.by)?.name || e.byName)}</b><small>${esc(E.shortDate(e.day))}</small></button></li>`).join('') || '<li class="muted">No history yet.</li>'}</ul></div>
+  ${draft ? `<button class="btn primary wide sticky" data-act="create">Add chore</button>` : `<div class="fld"><span>History</span><ul class="log">${hist.map(e => `<li><button class="entry" data-entry="${esc(e.id)}"><b>${e.pending ? 'Waiting for check: ' : ''}${e.kind === 'skip' ? 'Skipped' : 'Done'} by ${esc(D.person(e.by)?.name || e.byName)}</b><small>${esc(E.shortDate(e.day))}</small></button></li>`).join('') || '<li class="muted">No history yet.</li>'}</ul></div>
   <div class="row foot"><button class="btn ghost" data-act="preset">${icon('copy')} Save as preset</button><button class="btn ghost" data-act="pause">${icon(c.paused ? 'play' : 'pause')} ${c.paused ? 'Resume' : 'Pause'}</button><button class="btn ghost danger" data-act="delete">${icon('trash-2')} Delete</button></div>`}`;
 }
 

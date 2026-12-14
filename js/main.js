@@ -6,10 +6,11 @@ import { $, $$, esc, icon, toast, applyFontSize, reduced, softChime, sheetOpen, 
 import { V, viewToday, viewRooms, viewAll, allRows, viewWeek, viewProgress, todayModel, ring } from './views.js';
 import { openChore, openAdd, snoozeSheet, bulk, logSheet, logMessage, entrySheet } from './sheets.js';
 import { viewSettings, wireSettings, viewTips, viewDeleted, viewPaused, openImport } from './pages.js';
+import { viewRewards, rewardsClick } from './rewards.js';
 
 const root = $('#root');
 const TABS = [['today', 'Today', 'house'], ['rooms', 'Rooms', 'layout-grid'], ['all', 'All', 'list'], ['week', 'Week', 'calendar'], ['progress', 'Progress', 'chart-column']];
-const TITLES = { today: 'Today', rooms: 'Rooms', all: 'All chores', week: 'Week', progress: 'Progress', settings: 'Settings', tips: 'Tips', deleted: 'Recently deleted', paused: 'Paused chores' };
+const TITLES = { today: 'Today', rooms: 'Rooms', all: 'All chores', week: 'Week', progress: 'Progress', rewards: 'Rewards', settings: 'Settings', tips: 'Tips', deleted: 'Recently deleted', paused: 'Paused chores' };
 const WAVE = '<svg class="wave" viewBox="0 0 400 44" preserveAspectRatio="none" aria-hidden="true"><path d="M0 26 C 80 2, 150 8, 230 26 S 350 42, 400 14 V44 H0Z"/></svg>';
 let shell = false, dirty = false, lastDay = E.today();
 
@@ -42,7 +43,7 @@ export function render() {
     return;
   }
   dirty = false;
-  const html = { today: viewToday, rooms: viewRooms, all: viewAll, week: viewWeek, progress: viewProgress, settings: viewSettings, tips: viewTips, deleted: viewDeleted, paused: viewPaused }[V.view](day);
+  const html = { today: viewToday, rooms: viewRooms, all: viewAll, week: viewWeek, progress: viewProgress, rewards: viewRewards, settings: viewSettings, tips: viewTips, deleted: viewDeleted, paused: viewPaused }[V.view](day);
   const tblX = $('.tbl-wrap', view)?.scrollLeft, pX = $('.pills', view)?.scrollLeft, sX = $('.strip', view)?.scrollLeft;
   view.innerHTML = html; view.className = `v-${V.view}`;
   const keep = (sel, x) => { const el = $(sel, view); if (el && x) el.scrollLeft = x; };
@@ -54,7 +55,7 @@ const go = v => { V.view = v; V.selected.clear(); render(); scrollTo(0, 0); };
 function special(what) { if (what === 'import') openImport(); else go(what); }
 
 function menu() {
-  const b = openSheet(`<h2>Menu</h2><div class="pick"><button class="pick-row" data-m="settings">${icon('settings')}<span>Settings</span></button><button class="pick-row" data-m="tips">${icon('circle-help')}<span>Tips</span></button><button class="pick-row" data-m="deleted">${icon('trash')}<span>Recently deleted</span></button><button class="pick-row" data-m="paused">${icon('pause')}<span>Paused chores</span></button></div>`);
+  const b = openSheet(`<h2>Menu</h2><div class="pick"><button class="pick-row" data-m="rewards">${icon('star')}<span>Rewards</span></button><button class="pick-row" data-m="settings">${icon('settings')}<span>Settings</span></button><button class="pick-row" data-m="tips">${icon('circle-help')}<span>Tips</span></button><button class="pick-row" data-m="deleted">${icon('trash')}<span>Recently deleted</span></button><button class="pick-row" data-m="paused">${icon('pause')}<span>Paused chores</span></button></div>`);
   b.onclick = e => { const r = e.target.closest('[data-m]'); if (r) { closeSheet(); go(r.dataset.m); } };
 }
 
@@ -73,7 +74,8 @@ function finish(id, card, who, whenDay) {
     busy.delete(id); const before = todayModel();
     const undo = who ? D.markDone(id, who, whenDay) : D.markDone(id), after = todayModel();
     const c = D.chore(id);
-    toast(before.next && !after.next ? 'All clear. Lovely work!' : who && (who.id !== S.meId || (whenDay && whenDay !== E.today())) ? logMessage(who, whenDay || E.today()) : `${E.pastVerb(c.title)}!`, { label: 'Undo', run: undo });
+    const list = who ? (Array.isArray(who) ? who : [who]) : null;
+    toast(before.next && !after.next ? 'All clear. Lovely work!' : list && (list.length > 1 || list[0].id !== S.meId || (whenDay && whenDay !== E.today())) ? logMessage(list, whenDay || E.today()) : `${E.pastVerb(c.title)}!`, { label: 'Undo', run: undo });
   }, reduced() ? 0 : 340);
 }
 
@@ -89,6 +91,7 @@ root.addEventListener('click', async e => {
   if (d.go) return special(d.go);
   if (d.bulk) { if (d.bulk === 'cancel') { V.selected.clear(); return render(); } return bulk(d.bulk, () => { V.selected.clear(); render(); }); }
   if (V.view === 'settings') return;
+  if (V.view === 'rewards' && rewardsClick(e, render)) return;
   if (d.filter) { V.filter = d.filter; return render(); }
   if (d.asneeded !== undefined) { V.showAsNeeded = !V.showAsNeeded; return render(); }
   if (d.quick !== undefined) { const m = +d.quick; V.quick = V.quick === m ? null : m; return render(); }
