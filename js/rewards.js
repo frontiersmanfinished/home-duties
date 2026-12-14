@@ -100,28 +100,35 @@ export function requirementSheet(id) {
 /** Parent: mark a kid, choose which chores count, points, and checking. */
 export function kidSetupSheet(kidId) {
   let q = '';
+  const rowHtml = (c, pts, chk) => { const on = pts[c.id] != null; return `<div class="ks-row${on ? ' on' : ''}" data-t="${esc(c.title.toLowerCase())}" ${q && !c.title.toLowerCase().includes(q) ? 'hidden' : ''}><label class="ks-c"><input type="checkbox" data-kc="${esc(c.id)}" ${on ? 'checked' : ''}><span>${esc(c.title)}<small>${esc(D.room(c.roomId).name)} · ${esc(E.effortText(c.effort))}</small></span></label>${on ? `<input type="number" min="0" inputmode="numeric" data-kp="${esc(c.id)}" value="${pts[c.id]}" aria-label="Points for ${esc(c.title)}"><label class="mini" title="Check this one first"><input type="checkbox" data-kq="${esc(c.id)}" ${chk[c.id] ? 'checked' : ''}> Check</label>` : ''}</div>`; };
   const b = openSheet('');
   const draw = () => {
     const kid = D.person(kidId); if (!kid) return closeSheet();
     const s = K.settingsFor(kid, S.config), pts = kid.chorePoints || {}, chk = kid.approveChores || {};
-    const list = D.liveChores().filter(c => !q || c.title.toLowerCase().includes(q)).sort((a, c) => ((pts[a.id] == null) - (pts[c.id] == null)) || a.title.localeCompare(c.title));
+    const list = D.liveChores().sort((a, c) => ((pts[a.id] == null) - (pts[c.id] == null)) || a.title.localeCompare(c.title));
     b.innerHTML = `<h2>${esc(kid.name)}</h2>
     <label class="sw-row"><span>This is a kid<small>Shows them on the Rewards page.</small></span><input type="checkbox" role="switch" data-ks="kid" ${kid.kid ? 'checked' : ''}><i></i></label>
     ${kid.kid ? `<label class="sw-row"><span>Check all their ticks first<small>Their ticks count once a parent says OK.</small></span><input type="checkbox" role="switch" data-ks="approveTicks" ${kid.approveTicks ? 'checked' : ''}><i></i></label>
-    <div class="fld"><span>Chores that count (${Object.keys(pts).length}) · ${s.display === 'points' ? 'points' : 'stars'} each</span><label class="search">${icon('search')}<input id="ks-q" placeholder="Find a chore" value="${esc(q)}" aria-label="Find a chore"></label>
-    ${list.map(c => { const on = pts[c.id] != null; return `<div class="ks-row${on ? ' on' : ''}"><label class="ks-c"><input type="checkbox" data-kc="${esc(c.id)}" ${on ? 'checked' : ''}><span>${esc(c.title)}<small>${esc(D.room(c.roomId).name)} · ${esc(E.effortText(c.effort))}</small></span></label>${on ? `<input type="number" min="0" inputmode="numeric" data-kp="${esc(c.id)}" value="${pts[c.id]}" aria-label="Points for ${esc(c.title)}"><label class="mini" title="Check this one first"><input type="checkbox" data-kq="${esc(c.id)}" ${chk[c.id] ? 'checked' : ''}> Check</label>` : ''}</div>`; }).join('')}</div>` : ''}
+    <div class="fld"><span>Chores that count (<b id="ks-n">${Object.keys(pts).length}</b>) · ${s.display === 'points' ? 'points' : 'stars'} each</span><label class="search">${icon('search')}<input id="ks-q" placeholder="Find a chore" value="${esc(q)}" aria-label="Find a chore"></label>
+    ${list.map(c => rowHtml(c, pts, chk)).join('')}</div>` : ''}
     <button class="btn ghost wide" data-close>Done</button>`;
-    const i = $('#ks-q', b); if (i && q) { i.focus(); i.setSelectionRange(q.length, q.length); }
   };
   draw();
-  b.addEventListener('input', e => { if (e.target.id === 'ks-q') { q = e.target.value.toLowerCase(); draw(); } });
+  // Filter in place, so typing never rebuilds the list under your finger.
+  b.addEventListener('input', e => { if (e.target.id === 'ks-q') { q = e.target.value.toLowerCase(); b.querySelectorAll('.ks-row').forEach(r => { r.hidden = !!q && !r.dataset.t.includes(q); }); } });
   b.addEventListener('change', e => {
     const t = e.target, d = t.dataset, kid = D.person(kidId); if (!kid) return;
     if (d.ks === 'kid') D.setKid(kidId, t.checked);
     else if (d.ks) D.patchPerson(kidId, { [d.ks]: t.checked });
-    else if (d.kc) { const pts = { ...(kid.chorePoints || {}) }; if (t.checked) pts[d.kc] = K.defaultPoints(D.chore(d.kc).effort); else delete pts[d.kc]; D.patchPerson(kidId, { chorePoints: pts }); }
-    else if (d.kp) { const pts = { ...(kid.chorePoints || {}), [d.kp]: Math.max(0, parseInt(t.value, 10) || 0) }; D.patchPerson(kidId, { chorePoints: pts }); return; }
-    else if (d.kq) { const a = { ...(kid.approveChores || {}) }; if (t.checked) a[d.kq] = true; else delete a[d.kq]; D.patchPerson(kidId, { approveChores: a }); return; }
+    else if (d.kc) {
+      // Update just this row, so the search box and the rest of the list stay as they are.
+      const pts = { ...(kid.chorePoints || {}) }; if (t.checked) pts[d.kc] = K.defaultPoints(D.chore(d.kc).effort); else delete pts[d.kc];
+      kid.chorePoints = pts; D.patchPerson(kidId, { chorePoints: pts });
+      t.closest('.ks-row').outerHTML = rowHtml(D.chore(d.kc), pts, kid.approveChores || {}); const n = $('#ks-n', b); if (n) n.textContent = Object.keys(pts).length;
+      return;
+    }
+    else if (d.kp) { const pts = { ...(kid.chorePoints || {}), [d.kp]: Math.max(0, parseInt(t.value, 10) || 0) }; kid.chorePoints = pts; D.patchPerson(kidId, { chorePoints: pts }); return; }
+    else if (d.kq) { const a = { ...(kid.approveChores || {}) }; if (t.checked) a[d.kq] = true; else delete a[d.kq]; kid.approveChores = a; D.patchPerson(kidId, { approveChores: a }); return; }
     setTimeout(draw, 30);
   });
 }
@@ -138,10 +145,10 @@ export function streakSheet() {
     ${kid ? `<label class="sw-row"><span>Use the same as all kids</span><input type="checkbox" role="switch" id="ss-same" ${own ? '' : 'checked'}><i></i></label>` : ''}
     <div class="${off ? 'dim' : ''}"><div class="fld"><span>Streak counts in</span>${seg('unit', [['daily', 'Days'], ['weekly', 'Weeks']])}</div>
     <div class="fld"><span>What counts for a ${s.unit === 'weekly' ? 'week' : 'day'}</span>${seg('rule', [['all', 'All their chores'], ['number', 'Number of chores'], ['points', 'Points']])}
-    ${s.rule === 'all' ? '' : `<div class="row in"><span>At least</span><input type="number" min="1" inputmode="numeric" id="ss-n" value="${s.n}" ${off ? 'disabled' : ''} aria-label="At least"><span>${s.rule === 'points' ? (s.display === 'points' ? 'points' : 'stars') : 'chores'} a ${s.unit === 'weekly' ? 'week' : 'day'}</span></div>`}</div>
+    ${s.rule === 'all' ? (s.unit === 'weekly' ? `<div class="row in"><span>On at least</span><input type="number" min="1" max="7" inputmode="numeric" id="ss-days" value="${s.days || 5}" ${off ? 'disabled' : ''} aria-label="Days a week"><span>days of the week</span></div>` : '') : `<div class="row in"><span>At least</span><input type="number" min="1" inputmode="numeric" id="ss-n" value="${s.n}" ${off ? 'disabled' : ''} aria-label="At least"><span>${s.rule === 'points' ? (s.display === 'points' ? 'points' : 'stars') : 'chores'} a ${s.unit === 'weekly' ? 'week' : 'day'}</span></div>`}</div>
     <div class="fld"><span>Streak savers (cover a missed ${s.unit === 'weekly' ? 'week' : 'day'})</span><div class="pills wrap">${[[0, 'None'], [1, '1 a month'], [2, '2 a month'], [3, '3 a month']].map(([v, l]) => `<button class="pill${s.savers === v ? ' on' : ''}" data-ss="savers" data-v="${v}" ${off ? 'disabled' : ''}>${l}</button>`).join('')}</div></div>
     <div class="fld"><span>Show</span>${seg('display', [['stars', 'Stars'], ['points', 'Points']])}</div></div>
-    <p class="muted hint">No points are ever taken away. A missed ${s.unit === 'weekly' ? 'week' : 'day'} just starts the streak again.</p>
+    <p class="muted hint">${s.rule === 'all' ? (s.unit === 'weekly' ? 'A week counts when all their chores were done on time on that many days. ' : 'A day counts when all their chores were done on time. ') : ''}No points are ever taken away. A missed ${s.unit === 'weekly' ? 'week' : 'day'} just starts the streak again.</p>
     <button class="btn ghost wide" data-close>Done</button>`;
   };
   const save = patch => {
@@ -158,5 +165,6 @@ export function streakSheet() {
   b.addEventListener('change', e => {
     if (e.target.id === 'ss-same') { const k = D.person(target); D.patchPerson(target, { streak: e.target.checked ? null : K.settingsFor(k, S.config) }); setTimeout(draw, 30); }
     if (e.target.id === 'ss-n') save({ n: Math.max(1, parseInt(e.target.value, 10) || 1) });
+    if (e.target.id === 'ss-days') save({ days: Math.min(7, Math.max(1, parseInt(e.target.value, 10) || 5)) });
   });
 }

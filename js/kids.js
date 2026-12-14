@@ -3,7 +3,7 @@ import * as E from './engine.js';
 
 export const POINTS_BY_EFFORT = { 1: 1, 5: 2, 15: 3, 30: 5, 60: 8 };
 export const defaultPoints = effort => POINTS_BY_EFFORT[E.roundEffort(effort || 15, [1, 5, 15, 30, 60])];
-export const DEFAULT_STREAK = { unit: 'daily', rule: 'all', n: 3, savers: 1, display: 'stars' };
+export const DEFAULT_STREAK = { unit: 'daily', rule: 'all', n: 3, days: 5, savers: 1, display: 'stars' };
 export const settingsFor = (kid, config = {}) => ({ ...DEFAULT_STREAK, ...(config.kidStreak || {}), ...((kid && kid.streak) || {}) });
 export const fmt = (n, s) => (s.display === 'points' ? `${n} point${n === 1 ? '' : 's'}` : `${n} ★`);
 export const unitWord = (s, n) => (s.unit === 'weekly' ? `week${n === 1 ? '' : 's'}` : `day${n === 1 ? '' : 's'}`);
@@ -60,7 +60,10 @@ function weekMet(monday, ctx) {
   for (let d = monday; d <= last; d = E.addDays(d, 1)) { const r = ctx.byDay.get(d); if (r) { count += r.count; points += r.points; } }
   if (rule === 'number') return count >= n;
   if (rule === 'points') return points >= n;
-  return allDoneOn(last, ctx); // all caught up at the end of the week
+  // Consistency over cramming: a week counts when all chores were done on time on most days of it.
+  let good = 0;
+  for (let d = monday; d <= last; d = E.addDays(d, 1)) if (allDoneOn(d, ctx)) good++;
+  return good >= Math.min(7, ctx.s.days || 5);
 }
 
 /**

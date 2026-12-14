@@ -33,6 +33,14 @@ assert.equal(K.kidStreak(ctx(log, T, kid, { kidStreak: { rule: 'number', n: 1 } 
 assert.equal(K.kidStreak(ctx(log, T, kid, { kidStreak: { rule: 'points', n: 2, savers: 0 } })).length, 0);
 // weekly unit: weeks of 1 and 8 Dec both had all chores up to date at the end; this week is in progress
 const wk = ctx(log, T, kid, { kidStreak: { unit: 'weekly', rule: 'number', n: 7 } }); assert.equal(K.kidStreak(wk).length, 2);
+// weekly + all: a week counts on 5 good days, not by catching up on Sunday
+const allWeek = k => K.kidStreak(ctx(k, T, kid, { kidStreak: { unit: 'weekly', rule: 'all', savers: 0 } })).length;
+assert.equal(allWeek(log), 2, 'every day good in both weeks');
+const cram = [...days('2026-12-01', '2026-12-06').map(d => e('bed', d)), e('room', '2026-12-01'), ...['2026-12-12', '2026-12-13'].map(d => e('bed', d)), e('room', '2026-12-13')];
+assert.equal(allWeek(cram), 0, 'catching up on the weekend does not make a week');
+const fiveOfSeven = log.filter(x => !['2026-12-09', '2026-12-11'].includes(x.day));
+assert.equal(allWeek(fiveOfSeven), 2, '5 good days of 7 still counts');
+assert.equal(K.kidStreak(ctx(fiveOfSeven, T, kid, { kidStreak: { unit: 'weekly', rule: 'all', days: 6, savers: 0 } })).length, 0);
 // consistency: days this week with all chores done (Mon 14 Dec: today, not yet)
 assert.equal(K.daysThisWeek(ctx(log)), 0); assert.equal(K.daysThisWeek(ctx([...log, e('bed', T)])), 1);
 assert.equal(K.daysThisWeek(ctx(log, '2026-12-13')), 7);
